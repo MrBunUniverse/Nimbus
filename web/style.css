@@ -6,6 +6,7 @@
   --muted: #606169;
   --line: #00000017;
   --fill: #ededf1;
+  --tab: #fff;
   --blue: #0067cd;
   --accent: #0067cd;
   --red: #bc3528;
@@ -20,6 +21,7 @@
     --muted: #b1b1ba;
     --line: #ffffff20;
     --fill: #323236;
+    --tab: #5b5b61;
     --blue: #65afff;
     --red: #ff857c;
     --warn: #ffc36b;

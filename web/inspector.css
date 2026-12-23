@@ -97,10 +97,49 @@
   top: 0;
   z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   background: var(--panel);
-  padding-block: 8px;
+  padding-block: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+#search {
+  flex: 1;
+}
+#tabs {
+  display: flex;
+  width: 100%;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+.tab {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 28px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tab[aria-selected='true'] {
+  background: var(--tab);
+  color: var(--ink);
+  box-shadow: 0 1px 3px #0003;
+}
+.tab i {
+  display: none;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--blue);
+  vertical-align: middle;
+}
+.tab.changed i {
+  display: inline-block;
 }
 #search,
 #only {

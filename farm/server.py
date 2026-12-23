@@ -107,4 +107,5 @@ def make_server(farm: Farm, port=8420, reader=read_scene):
             finally:
                 if not ok and os.path.exists(path): os.remove(path)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), H)
+    class Server(ThreadingHTTPServer): request_queue_size = 128     # the default 5 drops connections when a page loads many frames
+    return Server(("127.0.0.1", port), H)

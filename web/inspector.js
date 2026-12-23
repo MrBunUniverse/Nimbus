@@ -26,51 +26,58 @@ function save(key, value) {
     $('#warnings').textContent = 'Could not save settings in this browser.'
   }
 }
-function basic(scene, gpus) {
+// Which tab each group belongs to. A group the page does not know goes to Render.
+const TABS = [
+  ['render', 'Render'],
+  ['camera', 'Camera', 'camera'],
+  ['scene', 'Scene', 'lights', 'visible', 'geometry'],
+  ['color', 'Color', 'color', 'film'],
+  ['export', 'Export', 'output'],
+]
+const tabOf = (g) => g.tab || TABS.find((t) => t.slice(2).includes(g.id))?.[0] || 'render'
+const OPEN = ['light-paths', 'lights', 'color', 'film', 'output']
+function basics(scene, gpus) {
   const gpu = gpus.find((g) => g.blurb === 'Recommended') || gpus[0]
-  return {
-    id: 'basic',
-    label: 'Basics',
-    sections: [
+  const group = (tab, label, items) => ({ id: 'basic-' + tab, tab, label, basic: true, sections: [{ items }] })
+  return [
+    group('render', 'Quality', [
       {
-        items: [
-          {
-            id: 'gpu',
-            label: 'GPU',
-            type: 'enum',
-            value: gpu?.id,
-            options: gpus.map((g) => ({
-              value: g.id,
-              label: g.id + ' · ' + (g.rate == null ? 'Unknown rate' : g.rate + ' units/h'),
-              help: g.blurb,
-            })),
-          },
-          {
-            id: 'height',
-            label: 'Resolution',
-            type: 'enum',
-            value: null,
-            options: [
-              { value: null, label: 'As saved (' + scene.height + 'p)' },
-              ...[720, 1080, 1440, 2160].map((value) => ({ value, label: value + 'p' })),
-            ],
-          },
-          { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
-          {
-            id: 'fps',
-            label: 'FPS',
-            type: 'int',
-            min: 1,
-            value: scene.fps,
-            help: 'Higher FPS adds frames and keeps the same video length.',
-          },
-          { id: 'frame_start', label: 'First frame', type: 'int', value: scene.frame_start },
-          { id: 'frame_end', label: 'Last frame', type: 'int', value: scene.frame_end },
-          { id: 'video', label: 'Make video', type: 'bool', value: true },
+        id: 'gpu',
+        label: 'GPU',
+        type: 'enum',
+        value: gpu?.id,
+        options: gpus.map((g) => ({
+          value: g.id,
+          label: g.id + ' · ' + (g.rate == null ? 'Unknown rate' : g.rate + ' units/h'),
+          help: g.blurb,
+        })),
+      },
+      { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
+    ]),
+    group('export', 'Video', [
+      {
+        id: 'height',
+        label: 'Resolution',
+        type: 'enum',
+        value: null,
+        options: [
+          { value: null, label: 'As saved (' + scene.height + 'p)' },
+          ...[720, 1080, 1440, 2160].map((value) => ({ value, label: value + 'p' })),
         ],
       },
-    ],
-  }
+      {
+        id: 'fps',
+        label: 'FPS',
+        type: 'int',
+        min: 1,
+        value: scene.fps,
+        help: 'Higher FPS adds frames and keeps the same video length.',
+      },
+      { id: 'frame_start', label: 'First frame', type: 'int', value: scene.frame_start },
+      { id: 'frame_end', label: 'Last frame', type: 'int', value: scene.frame_end },
+      { id: 'video', label: 'Make video', type: 'bool', value: true },
+    ]),
+  ]
 }
 function numberValue(c, input) {
   if (!Number.isFinite(input.valueAsNumber)) return c.value
@@ -83,11 +90,12 @@ export function createInspector({ error, gpus, submit }) {
     scroll = $('#scroll'),
     search = $('#search')
   const wide = matchMedia('(min-width:1100px)')
-  const expanded = new Map(read('expanded', [['light-paths', true]]))
+  const expanded = new Map(read('expanded', []))
   const rows = new Map()
   let groups = [],
     file,
     only = false,
+    tab = read('tab', 'render'),
     started = false,
     sequence = 0
   function display(open, remember = true) {
@@ -111,6 +119,33 @@ export function createInspector({ error, gpus, submit }) {
     display(wide.matches && read('open', true), false)
   }
   display(wide.matches && read('open', true), false)
+
+  const tabs = TABS.map(([id, label], i) => {
+    const b = action($('#tabs'), 'tab', label, label)
+    b.append(document.createElement('i'))
+    b.id = 'tab-' + id
+    b.setAttribute('role', 'tab')
+    b.setAttribute('aria-controls', 'groups')
+    b.onclick = () => choose(id)
+    b.onkeydown = (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+      if (!step) return
+      e.preventDefault()
+      const next = tabs[(i + step + tabs.length) % tabs.length]
+      next.b.click()
+      next.b.focus()
+    }
+    return { id, label, b }
+  })
+  function choose(id) {
+    tab = id
+    save('tab', id)
+    search.value = ''
+    only = false
+    $('#only').setAttribute('aria-pressed', false)
+    refresh()
+    scroll.scrollTop = Math.min(scroll.scrollTop, $('#filters').offsetTop)
+  }
 
   function settings() {
     const out = { changes: Object.create(null) }
@@ -139,6 +174,8 @@ export function createInspector({ error, gpus, submit }) {
   }
   function refresh() {
     const term = search.value.trim().toLowerCase()
+    const all = !!term || only // search and Changed only look through every tab
+    const counts = {}
     let total = 0,
       visible = 0
     for (const group of groups) {
@@ -178,12 +215,21 @@ export function createInspector({ error, gpus, submit }) {
         found ||= match
       }
       total += count
+      counts[group.tab] = (counts[group.tab] || 0) + count
+      found &&= all || group.tab === tab
       if (found) visible++
       group.node.hidden = !found
       group.badge.textContent = count || ''
-      const open = group.basic || only || !!term || expanded.get(group.id) === true
+      const open = group.basic || group.alone || all || (expanded.get(group.id) ?? OPEN.includes(group.id))
       group.body.hidden = !open
       group.toggle?.setAttribute('aria-expanded', open)
+    }
+    for (const t of tabs) {
+      const on = !all && t.id === tab
+      t.b.setAttribute('aria-selected', on)
+      t.b.tabIndex = t.id === tab ? 0 : -1
+      t.b.classList.toggle('changed', !!counts[t.id])
+      t.b.setAttribute('aria-label', t.label + (counts[t.id] ? ', ' + counts[t.id] + ' changed' : ''))
     }
     $('#nothing').hidden = visible > 0
     $('#changes').textContent = total + ' change' + (total === 1 ? '' : 's')
@@ -326,24 +372,28 @@ export function createInspector({ error, gpus, submit }) {
     $('#only').setAttribute('aria-pressed', false)
     rows.clear()
     const fragment = document.createDocumentFragment()
-    groups = [basic(scene, gpus()), ...file.controls].map((g, index) => {
+    const list = [...basics(scene, gpus()), ...file.controls]
+    groups = list.map((g) => {
       const node = make('section', fragment, 'group')
-      const basic = index === 0
-      const head = basic
+      const basic = !!g.basic
+      const alone = list.filter((x) => tabOf(x) === tabOf(g)).length === 1 // nothing to fold away
+      const head = basic || alone
         ? make('h3', node, 'base', g.label)
         : action(node, 'disclose groupTitle', g.label, g.label)
       const group = {
         id: g.id,
         label: g.label,
         basic,
+        alone,
+        tab: tabOf(g),
         node,
         badge: make('span', head, 'badge'),
         body: make('div', node),
       }
-      if (!basic) {
+      if (!basic && !alone) {
         group.toggle = head
         head.onclick = () => {
-          expanded.set(g.id, !expanded.get(g.id))
+          expanded.set(g.id, head.getAttribute('aria-expanded') !== 'true')
           save('expanded', [...expanded])
           refresh()
         }
