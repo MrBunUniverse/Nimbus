@@ -1,5 +1,5 @@
 """The real worker against a pretend Colab in this process: same remote.py, a fake Blender, no network and no units."""
-import os, sys, tempfile, time, unittest
+import os, sys, tempfile, threading, time, unittest
 
 import farm.jobs as jobs
 from farm import remote
@@ -22,17 +22,17 @@ class FakeColab(Colab):
     """Replaces only the command line."""
     def __init__(self, vm):
         super().__init__("colab", pause=.05); self.vm, self.sessions, self.calls = vm, {"other-gpu": "?"}, []
-        self.full = self.offline = self.drop = 0; self.stuck = False; self.units = 100.0; self.made = 0
+        self.full = self.offline = self.drop = 0; self.stuck = False; self.hook = lambda: None; self.units = 100.0; self.made = 0
         remote._unassign = lambda: self.sessions.pop(f"vm-{self.made}", None)
 
-    def _run(self, cmd, *a, timeout=90):
+    def _run(self, cmd, *a, timeout=90, stop=None):
         self.calls.append((cmd, *a)); mine = f"vm-{self.made}"
         if self.offline: return 1, "no internet"
         if cmd == "sessions": return 0, "\n".join(f"[{n}] {e} | Hardware: L4 | Shape: Standard" for e, n in self.sessions.items()) or "[colab] No active sessions found on server."
         if cmd == "usage": return 0, f"Current balance: {self.units:.2f} compute units\nUsage rate: 2.73/hr\n"
         if cmd == "new":
             if self.full: self.full -= 1; return 1, "[colab] Backend returned HTTP 503 while allocating L4."
-            self.made += 1; self.sessions[f"vm-{self.made}"] = "renderfarm"; return 0, "[colab] Session READY."
+            self.hook(); self.made += 1; self.sessions[f"vm-{self.made}"] = "renderfarm"; return 0, "[colab] Session READY."
         if cmd == "stop":
             if self.stuck: return 1, "failed"
             if a[1] == "renderfarm": self.sessions.pop(mine, None); remote.stop()
@@ -102,6 +102,41 @@ class ColabJobs(unittest.TestCase):
 
     def test_unit_limit_stops_and_turns_off(self):
         j = self.go(); self.until(lambda: j["frames_done"] >= 2); self.w.units = 4.0; self.off(); self.assertEqual(j["status"], "queued"); self.assertFalse(self.f.running)
+
+    def test_cancel_while_the_gpu_starts_turns_it_off(self):
+        self.f.prefs["idle_minutes"] = 60; self.w.hook = lambda: self.f.act(self.f.jobs[0]["id"], "cancel", {})
+        j = self.go(); self.until(lambda: j["status"] == "cancelled"); self.off(); self.assertEqual(self.w.made, 1)
+
+    def test_stop_and_limit_end_an_idle_gpu(self):
+        self.f.prefs["idle_minutes"] = 60; j = self.go(frame_end=1); self.until(lambda: j["status"] == "done" and self.f.gpu["state"] == "ready")
+        self.w.units = 4.0; self.off()
+
+    def test_failed_stop_ends_the_heartbeat(self):
+        self.f.prefs["idle_minutes"] = 60; j = self.go(frame_end=1); self.until(lambda: j["status"] == "done"); self.w.stuck = True; self.f.stop_gpu()
+        self.until(lambda: "did not stop" in self.f.gpu["note"]); self.assertFalse(self.w.is_open); self.w.stuck = False; self.f.stop_gpu(); self.off()
+
+    def test_session_that_lost_its_name_is_replaced(self):
+        later = self.f._later; self.f._later = lambda j, s, note: later(j, .1, note)
+        j = self.go(); self.until(lambda: j["frames_done"] >= 2); real = self.w._run
+        def run(cmd, *a, **k): return (1, "Session 'renderfarm' not found.") if self.w.sessions.get("vm-1") == "?" and cmd in ("exec", "download") else real(cmd, *a, **k)
+        self.w._run = run; self.w.sessions["vm-1"] = "?"
+        self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 2); self.off()
+
+    def test_no_balance_no_spending(self):
+        self.w.offline = 1; j = self.go(); self.until(lambda: "how many units" in j["note"]); self.assertEqual(self.w.made, 0)
+        self.w.offline = 0; self.until(lambda: j["status"] == "done"); self.off()
+
+    def test_cancel_while_making_the_video(self):
+        self.f.ffmpeg = os.path.join(self.w.vm, "ffmpeg")
+        with open(self.f.ffmpeg, "w") as g: g.write("#!/bin/sh\nexec sleep 30\n")
+        os.chmod(self.f.ffmpeg, 0o755); j = self.go(video=True, frame_end=2); self.until(lambda: j["status"] == "finishing")
+        self.f.act(j["id"], "cancel", {}); self.until(lambda: j["status"] == "cancelled", t=5); self.assertEqual(j["frames_done"], 2)
+
+    def test_hung_or_stopped_command_is_ended(self):
+        cli = os.path.join(self.w.vm, "cli")
+        with open(cli, "w") as g: g.write("#!/bin/sh\necho 'RuntimeError: Connection was lost.'\nexec sleep 60\n")
+        os.chmod(cli, 0o755); c = Colab(cli); t = time.time(); self.assertIn("lost", c._run("exec")[1]); self.assertLess(time.time() - t, 6)
+        stop = threading.Event(); stop.set(); t = time.time(); self.assertEqual(c._run("upload", stop=stop)[0], 1); self.assertLess(time.time() - t, 2)
 
     def test_old_balance_still_counts_down(self):
         self.f.account["units"] = 6.0; self.f.gpu["type"] = "L4"; self.f.units_at = time.time() - 3600; self.assertEqual(self.f._blocked()[0], "units")

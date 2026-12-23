@@ -21,12 +21,23 @@ class Colab:
         self.is_open, self.beaten, self.uploaded = False, 0, set()
 
     # ---------- the command line ----------
-    def _run(self, *a, timeout=90):
-        try:        # its own process group: Ctrl-C must not cut a request for a GPU in half
-            p = subprocess.run([self.cli, *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout, start_new_session=True)
-        except FileNotFoundError: raise WorkerError("Google's colab command is not installed on this Mac.")
-        except subprocess.TimeoutExpired: return 1, "Colab took too long to answer."
-        return p.returncode, p.stdout
+    def _run(self, *a, timeout=90, stop=None):
+        """Exit code and output. `stop` ends the command early; never pass it for `new`, which must not be cut in half."""
+        with tempfile.TemporaryFile("w+", errors="replace") as said:
+            try: p = subprocess.Popen([self.cli, *a], stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=True)
+            except FileNotFoundError: raise WorkerError("Google's colab command is not installed on this Mac.")
+            def text(): said.seek(0); return said.read()
+            end = time.monotonic() + timeout; look = time.monotonic() + 3; why = None
+            while why is None:
+                try: return p.wait(.2), text()
+                except subprocess.TimeoutExpired: pass
+                now = time.monotonic()
+                if stop and stop.is_set(): why = "Stopped."
+                elif now > end: why = "Colab took too long to answer."
+                elif now > look:            # the command can print this and then hang
+                    look = now + 3
+                    if a[0] == "exec" and "Connection was lost." in text(): why = "The connection to Colab was lost."
+            p.kill(); p.wait(); return 1, why
 
     def _sessions(self):
         """{endpoint: name} of everything running on the account. Raises when Colab cannot be asked."""
@@ -37,21 +48,22 @@ class Colab:
 
     def _ours(self, sessions): return [e for e, n in sessions.items() if n == self.name or e == self.endpoint]
 
-    def _exec(self, code, idle=90):
+    def _exec(self, code, idle=90, stop=None):
         with tempfile.NamedTemporaryFile("w", suffix=".py") as f:
             f.write(code); f.flush()
-            return self._run("exec", "-s", self.name, "-f", f.name, "--timeout", str(idle), timeout=idle + 60)
+            return self._run("exec", "-s", self.name, "-f", f.name, "--timeout", str(idle), timeout=idle + 60, stop=stop)
 
-    def _call(self, code, idle=90):
+    def _call(self, code, idle=90, stop=None):
         """Run a function of remote.py in the session and return its answer."""
-        rc, text = self._exec(f"import sys, json\nif '/content/farm' not in sys.path: sys.path.insert(0, '/content/farm')\nimport remote\nremote.beat({max(QUIET, idle)})\nprint('FARM ' + json.dumps(remote.{code}))\n", idle)
+        rc, text = self._exec(f"import sys, json\nif '/content/farm' not in sys.path: sys.path.insert(0, '/content/farm')\nimport remote\nremote.beat({max(QUIET, idle)})\nprint('FARM ' + json.dumps(remote.{code}))\n", idle, stop)
         for line in text.splitlines():
             if line.startswith("FARM ") and not rc: self.beaten = time.time(); return json.loads(line[5:])
         raise WorkerError(f"Colab did not run a command: {(text.strip().splitlines() or ['no answer'])[-1][-200:]}")
 
-    def _upload(self, path, name):
-        rc, text = self._run("upload", "-s", self.name, path, f"/content/{name}", timeout=3600)
+    def _upload(self, path, name, stop):
+        rc, text = self._run("upload", "-s", self.name, path, f"/content/{name}", timeout=3600, stop=stop)
         if rc: raise WorkerError(f"The upload to Colab failed: {text.strip()[-200:]}")
+        self.beaten = time.time()
 
     # ---------- what the farm uses ----------
     def account(self):
@@ -68,7 +80,7 @@ class Colab:
     def open(self, gpu, rate, stop):
         if not self.clean: self.close()
         before = self._sessions()
-        code, text = self._run("new", "-s", self.name, "--gpu", gpu, timeout=900)
+        code, text = self._run("new", "-s", self.name, "--gpu", gpu, timeout=600)
         if code or "READY" not in text:
             if set(self._sessions()) - set(before): raise WorkerError("Colab may have started a GPU this page cannot see. Check Manage sessions in Colab.")
             if re.search(r"HTTP 50\d", text): raise NoGpu(f"Colab has no {gpu} free right now.")
@@ -79,14 +91,15 @@ class Colab:
         self.endpoint = next(iter(self._ours(self._sessions())), None)
         if stop.is_set(): return
         self._exec("import os; os.makedirs('/content/farm', exist_ok=True)")
-        for f in ("remote.py", "blender_job.py", "controls.py"): self._upload(os.path.join(HERE, f), "farm/" + f)
+        for f in ("remote.py", "blender_job.py", "controls.py"): self._upload(os.path.join(HERE, f), "farm/" + f, stop)
         self._call("beat(600)")                     # from here on Colab can turn itself off
         if stop.is_set(): return
-        done = self._call("install()", idle=900)
+        done = self._call("install()", idle=900, stop=stop)
         if not done["ok"]: raise WorkerError(f"Blender could not be installed on Colab: {done['error']}")
 
     def close(self):
         """Returns only when Colab confirms that our session is gone."""
+        self.is_open = False                        # from now on let Colab's own shutdown run out, in case ours fails
         for e in self._ours(self._sessions()):
             code, _ = self._run("stop", "-s", self.name)
             if code: self._run("stop", "-s", e)
@@ -94,7 +107,7 @@ class Colab:
             if not self._ours(self._sessions()): break
             time.sleep(self.pause)
         else: raise WorkerError("Colab still lists it as running.")
-        self.clean, self.is_open, self.endpoint, self.uploaded = True, False, None, set()
+        self.clean, self.endpoint, self.uploaded = True, None, set()
 
     def render(self, job, blend, todo, out, stop):
         """Yield each frame number once its complete PNG is in `out`, and None while waiting."""
@@ -106,17 +119,18 @@ class Colab:
                 return
             try:
                 if name not in self.uploaded:
-                    self._call("beat(3600)"); self._upload(blend, "farm/" + name); self.uploaded.add(name)
+                    self._call("beat(3600)"); self._upload(blend, "farm/" + name, stop); self.uploaded.add(name)
                 if not started:
                     spec = {"blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
-                    self._call(f"start(json.loads({json.dumps(spec)!r}))"); started = True
-                got = self._call(f"collect({saved!r})", idle=40)     # the command can hang on a dropped connection
-                saved = self._fetch(got["frames"], left, out) if got["frames"] else []
+                    self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
+                got = self._call(f"collect({saved!r})", idle=40, stop=stop)     # the command can hang on a dropped connection
+                saved = self._fetch(got["frames"], left, out, stop) if got["frames"] else []
                 seen = time.time()
             except WorkerError as e:
-                try: gone = not self._ours(self._sessions())
+                if stop.is_set(): continue
+                try: gone = self.name not in self._sessions().values()      # without its name the command cannot reach it, even if it still runs
                 except WorkerError: gone = False
-                if gone or time.time() - seen > OFFLINE: raise GpuLost("Colab closed the session." if gone else f"The connection to Colab was lost. {e}")
+                if gone or time.time() - max(seen, self.beaten) > OFFLINE: raise GpuLost("Colab closed the session." if gone else f"The connection to Colab was lost. {e}")
                 yield None
                 stop.wait(self.pause); continue
             for n in saved: left.discard(n); yield n
@@ -126,11 +140,11 @@ class Colab:
                     return
                 yield None
 
-    def _fetch(self, frames, left, out):
+    def _fetch(self, frames, left, out, stop):
         """Download batch.tar and keep only whole pictures this job asked for."""
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             path = os.path.join(tmp, "batch.tar")
-            rc, text = self._run("download", "-s", self.name, "/content/farm/batch.tar", path, timeout=600)
+            rc, text = self._run("download", "-s", self.name, "/content/farm/batch.tar", path, timeout=600, stop=stop)
             if rc: raise WorkerError(f"The download from Colab failed: {text.strip()[-200:]}")
             good = []
             try:

@@ -8,6 +8,7 @@ RATE = {g["id"]: g["rate"] for g in GPUS}
 ACTIVE = ("preparing", "rendering", "finishing")
 MIN_DISK_GB = 2
 RETRY = 300                 # seconds between tries when Colab has no free GPU
+UNKNOWN = "Waiting for Colab to say how many units are left."
 CHECK = 60                  # seconds between looks at the unit balance
 
 
@@ -95,7 +96,7 @@ class Farm:
 
     def close(self):
         with self.cv: self.quit = True; self._interrupt("gpu"); self.cv.notify_all()
-        if self.thread.ident: self.thread.join(400)               # a request for a GPU may be under way: wait, then turn it off
+        if self.thread.ident: self.thread.join(900)               # a request for a GPU may be under way: wait, then turn it off
 
     # ---------- reading ----------
     def save(self):
@@ -219,7 +220,7 @@ class Farm:
 
     def _changed(self): self.save(); self.cv.notify_all()
     def _interrupt(self, why):
-        if not self.stop.is_set(): self.why = why; self.stop.set()
+        if why == "cancel" or not self.stop.is_set(): self.why = why; self.stop.set()
 
     # ---------- the runner thread ----------
     def _set_gpu(self, state, note="", **k):
@@ -237,7 +238,7 @@ class Farm:
     def _blocked(self):
         u = self.account.get("units")
         if u is not None and self.worker.mode != "simulated" and self.gpu["type"]:      # what was used since the last answer from Colab
-            u = round(u - (RATE[self.gpu["type"]] or 0) * (time.time() - self.units_at) / 3600, 2)
+            u = round(u - (RATE[self.gpu["type"]] or self.account.get("rate") or 0) * (time.time() - self.units_at) / 3600, 2)
         if u is not None and u <= self.prefs["reserve_units"]: return "units", f"Paused. You have {u} units left and chose to keep {self.prefs['reserve_units']}."
         if self.disk_gb() < MIN_DISK_GB: return "disk", "Paused. This Mac is almost out of disk space."
         return None, ""
@@ -259,10 +260,18 @@ class Farm:
 
     def _loop(self):
         while True:
+            with self.cv:
+                if self.quit: break
+                closing, self.close_now = self.close_now, False
+            if closing: self._close_gpu(); continue
             self._check_account()
             with self.cv:
                 if self.quit: break
+                if self.close_now: continue
                 j = next((x for x in self.jobs if x["status"] == "queued"), None) if self.running and time.time() >= self.retry_at else None
+                if j and self.account.get("units") is None and self.missing(j):      # never spend without knowing the balance
+                    if j["note"] != UNKNOWN: j["note"] = UNKNOWN; self.save()
+                    j = None
                 if j:
                     self.stop.clear(); self.why = None
                     why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
@@ -277,11 +286,11 @@ class Farm:
                     elif j["frames_done"] > before: self._later(j, 30, str(e))
                     else: self._pause(j, str(e))
                 except Exception as e: self._end(j, "failed", str(e) if isinstance(e, WorkerError) else f"Something went wrong: {e}")
-                self.idle_since = time.time(); self.checked = 0
+                if not self.gpu["note"]: self.idle_since = time.time()      # else keep the quick retry of a GPU that did not stop
+                self.checked = 0
                 continue
             idle = self.idle_since is not None and time.time() - self.idle_since >= self.prefs["idle_minutes"] * 60
-            if self.close_now or (self.gpu["state"] == "ready" and idle):
-                self.close_now = False; self._close_gpu(); continue
+            if self.gpu["state"] == "ready" and (idle or (self._blocked()[0] == "units" and not self.gpu["note"])): self._close_gpu(); continue
             with self.cv: self.cv.wait(1)
         self._close_gpu()
 
@@ -321,6 +330,7 @@ class Farm:
                     if self.gpu["state"] == "off" and not isinstance(e, NoGpu): self._set_gpu("error", said)
                     return self._later(j, RETRY, said) if isinstance(e, NoGpu) else self._pause(j, said)
                 self._set_gpu("ready")
+                if self.stop.is_set(): self._close_gpu()       # setup was cut short: this GPU cannot be used again
             if self._stopped(j): return
             self._set_gpu("busy")
             with self.cv: j.update(note="Loading the scene")
@@ -345,7 +355,9 @@ class Farm:
         if j["kind"] == "test":
             spf = j["sec_per_frame"]; rate = RATE[want]
             if spf: j["estimate"] = {"seconds": round(spf * j["output_total"]), "units": round(spf * j["output_total"] * rate / 3600, 1) if rate else None}
-        elif j["settings"]["video"]: self._video(j)
+        elif j["settings"]["video"]:
+            self._video(j)
+            if not j["video"] and self._stopped(j): return
         self._end(j, "done")
 
     def _watch_limits(self):
@@ -356,8 +368,12 @@ class Farm:
     def _video(self, j):
         part = os.path.join(self.out(j), "video.part.mp4"); fps = j["settings"]["fps"] or j["base_fps"]
         try:
-            p = subprocess.run([self.ffmpeg, "-v", "error", "-y", "-framerate", str(fps), "-start_number", "1", "-i", os.path.join(self.out(j), "%05d.png"),
-                                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", part], capture_output=True, text=True)
+            p = subprocess.Popen([self.ffmpeg, "-v", "error", "-y", "-framerate", str(fps), "-start_number", "1", "-i", os.path.join(self.out(j), "%05d.png"),
+                                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", part], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         except FileNotFoundError: raise WorkerError("All frames are done, but ffmpeg is not installed, so there is no video.")
-        if p.returncode: raise WorkerError(f"All frames are done, but the video failed: {p.stderr.strip()[-200:]}")
+        while True:
+            try: _, said = p.communicate(timeout=.3); break
+            except subprocess.TimeoutExpired:
+                if self.quit or (self.stop.is_set() and self.why == "cancel"): p.kill(); p.communicate(); os.remove(part) if os.path.exists(part) else None; return
+        if p.returncode: raise WorkerError(f"All frames are done, but the video failed: {said.strip()[-200:]}")
         os.replace(part, os.path.join(self.out(j), "video.mp4")); j["video"] = True
