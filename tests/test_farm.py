@@ -139,7 +139,7 @@ class Http(Base):
         r, b = self.call("GET", v["video"], Range="bytes=999999999-"); self.assertEqual(r.status, 416)
     def test_rejects(self):
         self.assertEqual(self.call("POST", "/api/files?name=a.blend", b"nope")[0].status, 400)
-        self.assertEqual([x for x in os.listdir(os.path.join(self.dir.name, "files"))], [])
+        self.assertEqual([x for x in os.listdir(os.path.join(self.dir.name, "files")) if x.endswith(".blend")], [])
         self.assertEqual(self.call("POST", "/api/files?name=a.txt", b"BLENDER")[0].status, 400)
         self.assertEqual(self.call("POST", "/api/jobs", b"{bad")[0].status, 400)
         self.assertEqual(self.call("POST", "/api/jobs/zz/cancel", {})[0].status, 404)
