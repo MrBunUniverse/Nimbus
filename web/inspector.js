@@ -408,7 +408,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   function load(data, draft, open = true) {
     sequence++
     file = data
-    save('current', file.file_id)
+    if (!editing) save('current', file.file_id)
     const scene = file.scene
     $('#sceneName').textContent = file.name.replaceAll('_', '_\u200b')
     $('#warnings').textContent = [...file.warnings, !scene.camera && 'No scene camera found.']
@@ -466,7 +466,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (open && wide.matches) window.scrollTo(0, 0)
     scroll.scrollTop = 0
   }
-  async function restore(id, draft, open) {
+  async function restore(id, draft, open, start) {
     const token = ++sequence
     try {
       const response = await fetch('/api/files/' + encodeURIComponent(id))
@@ -478,6 +478,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       if (!response.ok) throw Error()
       const data = await response.json()
       if (token !== sequence) return
+      start?.()
       load(data, draft, open)
       return true
     } catch {
@@ -486,16 +487,20 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   scroll.onscroll = hideTip
   const draft = () => file && { file, values: settings(), name }
-  const back = (old) => {
-    name = old.name
-    load(old.file, old.values, false)
+  function back(old) {
+    editing = null
+    name = old?.name
+    if (old) return load(old.file, old.values, false)
+    sequence++
+    file = null
+    rows.clear()
+    groups = []
+    $('#groups').replaceChildren()
+    display(false, false)
+    changed()
   }
   const changedRows = () => [...rows.values()].filter((r) => r.value !== r.c.value)
-  function leave() {
-    const old = editing.before
-    editing = null
-    back(old)
-  }
+  const leave = () => back(editing.before)
   // A new file: offer to bring over what was changed in the last one
   function add(data) {
     if (editing) leave()
@@ -526,17 +531,14 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   async function edit(j) {
     if (editing) leave()
-    const before = draft()
-    const had = changedRows().length
-    const waiting = j.status === 'queued'
-    if (waiting) editing = { id: j.id, name: j.name, before }
-    if (!(await restore(j.file_id, j.settings, true))) {
-      if (waiting) editing = null
-      return refresh()
+    let before, had
+    const start = () => {
+      before = draft()
+      had = changedRows().length
+      if (j.status === 'queued') editing = { id: j.id, name: j.name, before }
+      else name = j.name
     }
-    if (waiting) return
-    name = j.name
-    if (had && JSON.stringify(before.values) !== JSON.stringify(settings()))
+    if ((await restore(j.file_id, j.settings, true, start)) && !editing && had && JSON.stringify(before.values) !== JSON.stringify(settings()))
       toast('Your settings were replaced.', () => back(before))
   }
   search.oninput = () => {

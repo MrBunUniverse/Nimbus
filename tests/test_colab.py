@@ -1,5 +1,5 @@
 """The real worker against a pretend Colab in this process: same remote.py, a fake Blender, no network and no units."""
-import os, sys, tempfile, threading, time, unittest
+import json, os, sys, tempfile, threading, time, unittest
 
 import farm.jobs as jobs
 from farm import remote
@@ -86,6 +86,7 @@ class ColabJobs(unittest.TestCase):
 
     def test_no_free_gpu_waits_and_tries_again(self):
         self.w.full = 2; j = self.go(); self.until(lambda: "no L4 free" in j["note"] and j["wait"]); self.assertEqual(self.f.gpu["state"], "off")
+        with open(self.f.path) as f: self.assertTrue(json.load(f)["jobs"][0]["wait"])      # still known after a restart
         self.until(lambda: j["status"] == "done"); self.assertTrue(self.f.running); self.off()
 
     def test_lost_session_resumes_on_a_new_one(self):

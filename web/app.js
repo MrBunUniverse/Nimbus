@@ -199,9 +199,12 @@ const look = ({ file_id, settings: s }) =>
 // Asks before hours of paid work. `run` gets the job name; resolves to false when nothing was started.
 function launch(plan, run, test) {
   const { settings: s, frames } = plan
-  const tested = state.jobs.find((j) => j.kind === 'test' && j.status === 'done' && j.sec_per_frame && look(j) === look(plan))
+  // The test this was started from, or else the newest one that looks the same
+  const tested =
+    plan.sec_per_frame ||
+    state.jobs.findLast((j) => j.kind === 'test' && j.status === 'done' && j.sec_per_frame && look(j) === look(plan))?.sec_per_frame
   const rate = state.gpus.find((g) => g.id === s.gpu)?.rate
-  const seconds = tested && tested.sec_per_frame * frames
+  const seconds = tested && tested * frames
   const units = seconds && rate && (seconds * rate) / 3600
   const left = state.account.units == null || !units ? null : state.account.units - units
   put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
@@ -522,7 +525,7 @@ function rows(parent, list) {
     note.textContent = j.error || (j.status === 'queued' && j.note) || ''
     note.className = j.error ? 'failed' : ''
     if (j.status === 'queued') {
-      const buttons = row.querySelectorAll('button')
+      const buttons = row.querySelectorAll('.controls button')
       buttons[0].disabled = i === 0
       buttons[1].disabled = i === list.length - 1
     }

@@ -297,10 +297,11 @@ class Farm:
             for j in self.jobs:
                 if j["status"] == "preparing": j["step"] = step
 
-    def _later(self, j, seconds, note):
+    def _later(self, j, seconds, note, wait=False):
         """Keep the job first in line and try again by itself."""
-        self._end(j, "queued"); self.retry_at = time.time() + seconds
-        with self.cv: j["note"] = f"{note} Trying again at {time.strftime('%-I:%M %p', time.localtime(self.retry_at))}."; self._changed()
+        with self.cv:
+            self._end(j, "queued"); self.retry_at = time.time() + seconds
+            j.update(wait=wait, note=f"{note} Trying again at {time.strftime('%-I:%M %p', time.localtime(self.retry_at))}."); self._changed()
 
     def _pause(self, j, note):
         self._end(j, "queued")
@@ -377,7 +378,7 @@ class Farm:
                     if self._stopped(j): return
                     if self.gpu["state"] == "off" and not isinstance(e, NoGpu): self._set_gpu("error", said)
                     if not isinstance(e, NoGpu): return self._pause(j, said)
-                    self._later(j, RETRY, said); j["wait"] = True; return
+                    return self._later(j, RETRY, said, wait=True)
                 self._set_gpu("ready")
                 if self.stop.is_set(): self._close_gpu()       # setup was cut short: this GPU cannot be used again
             if self._stopped(j): return
