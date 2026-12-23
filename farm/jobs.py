@@ -1,0 +1,304 @@
+"""Job queue: one GPU, one job at a time. Frames on disk are the truth, so any job can resume."""
+import json, os, re, secrets, shutil, subprocess, threading, time
+
+from .worker import WorkerError
+
+GPUS = [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": None, "blurb": "Heavy scenes"}]
+RATE = {g["id"]: g["rate"] for g in GPUS}
+ACTIVE = ("preparing", "rendering", "finishing")
+BOUNCES = ("total", "diffuse", "glossy", "transmission", "transparent")
+MIN_DISK_GB = 2
+
+
+class BadRequest(Exception): pass
+
+
+def _int(v, lo, hi, what, none=False):
+    if v is None and none: return None
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise BadRequest(f"{what} must be a whole number from {lo} to {hi}.")
+    return v
+
+
+def clean_settings(s, scene):
+    if not isinstance(s, dict): raise BadRequest("Settings are missing.")
+    if s.get("gpu") not in RATE: raise BadRequest("Choose a GPU from the list.")
+    b = s.get("bounces") or {}
+    if not isinstance(b, dict): raise BadRequest("Light bounces are not valid.")
+    a = _int(s.get("frame_start", scene["frame_start"]), 0, 1_000_000, "First frame")
+    z = _int(s.get("frame_end", scene["frame_end"]), 0, 1_000_000, "Last frame")
+    if z < a: raise BadRequest("Last frame must be after the first frame.")
+    h = _int(s.get("height"), 64, 4320, "Height", True)
+    if h and h % 2: raise BadRequest("Height must be an even number.")
+    return {"gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
+            "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
+            "bounces": {k: _int(b.get(k), 0, 1024, f"{k.capitalize()} bounces", True) for k in BOUNCES}, "video": s.get("video") is not False}
+
+
+def output_total(s, scene):
+    """Other fps keeps the video length, so the number of frames changes."""
+    return max(1, round((s["frame_end"] - s["frame_start"] + 1) * (s["fps"] or scene["fps"]) / scene["fps"]))
+
+
+def test_frames(total):
+    return sorted({1 + round((total - 1) * i / 4) for i in range(5)})
+
+
+class Farm:
+    def __init__(self, data, worker, ffmpeg="ffmpeg"):
+        self.data, self.worker, self.ffmpeg = os.path.abspath(data), worker, ffmpeg
+        for d in ("files", "output"): os.makedirs(os.path.join(self.data, d), exist_ok=True)
+        self.path = os.path.join(self.data, "state.json")
+        self.cv = threading.Condition(threading.RLock())
+        self.stop = threading.Event()       # interrupts the active job
+        self.why = None                     # "cancel" | "gpu" | "units" | "disk"
+        self.quit = False
+        self.close_now = False              # Stop GPU was pressed
+        self.gpu = {"state": "off", "type": None, "since": None, "note": ""}
+        self.idle_since = None
+        self.account = {"connected": False, "units": None, "rate": 0, "other_sessions": 0}
+        s = {}
+        if os.path.exists(self.path):
+            with open(self.path) as f: s = json.load(f)
+        self.files, self.jobs = s.get("files", {}), s.get("jobs", [])
+        self.prefs = {"reserve_units": 5, "idle_minutes": 5, **s.get("prefs", {})}
+        self.running = s.get("queue_running", True)
+        for j in self.jobs:
+            if j["status"] in ACTIVE:       # the app closed mid-job: never start paid work again by itself
+                j.update(status="queued", note="Interrupted. Resume the queue to continue."); self.running = False
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self): self.thread.start(); return self
+
+    def close(self):
+        with self.cv: self.quit = True; self._interrupt("gpu"); self.cv.notify_all()
+        self.thread.join(60)
+
+    # ---------- reading ----------
+    def save(self):
+        part = self.path + ".part"
+        with open(part, "w") as f:
+            json.dump({"files": self.files, "jobs": self.jobs, "prefs": self.prefs, "queue_running": self.running}, f, indent=1)
+        os.replace(part, self.path)
+
+    def out(self, j): return os.path.join(self.data, "output", j["folder"])
+    def frame(self, j, n): return os.path.join(self.out(j), f"{n:05d}.png")
+    def wanted(self, j): return j["frame_numbers"] or range(1, j["frames_total"] + 1)
+    def missing(self, j):
+        have = set(os.listdir(self.out(j))) if os.path.isdir(self.out(j)) else set()
+        return [n for n in self.wanted(j) if f"{n:05d}.png" not in have]
+    def disk_gb(self): return shutil.disk_usage(self.data).free / 1e9
+
+    def job(self, jid):
+        for j in self.jobs:
+            if j["id"] == jid: return j
+        raise BadRequest("That job no longer exists.")
+
+    def state(self):
+        with self.cv:
+            jobs = []
+            for j in self.jobs:
+                v = {k: x for k, x in j.items() if k not in ("folder", "last", "output_total", "base_fps")}
+                v["output_dir"] = self.out(j)
+                v["latest"] = f"/api/jobs/{j['id']}/frames/{j['last']}.png" if j["last"] else None
+                v["video"] = f"/api/jobs/{j['id']}/video" if j["video"] else None
+                left = j["frames_total"] - j["frames_done"]; spf = j["sec_per_frame"]; rate = RATE[j["settings"]["gpu"]]
+                v["eta_s"] = round(left * spf) if spf and j["status"] in ("rendering", "queued") else None
+                v["units_left_est"] = round(v["eta_s"] * rate / 3600, 2) if v["eta_s"] is not None and rate else None
+                v["units_used"] = round(j["units_used"], 2)
+                jobs.append(v)
+            return {"mode": self.worker.mode, "account": self.account, "gpu": dict(self.gpu), "prefs": self.prefs, "gpus": GPUS,
+                    "disk_free_gb": round(self.disk_gb(), 1), "queue_running": self.running, "jobs": json.loads(json.dumps(jobs))}
+
+    # ---------- actions ----------
+    def add_file(self, fid, name, size, info):
+        with self.cv:
+            self.files[fid] = {"file_id": fid, "name": name, "size": size, **info}; self.save()
+            return self.files[fid]
+
+    def blend(self, fid): return os.path.join(self.data, "files", fid + ".blend")
+
+    def add_job(self, d):
+        with self.cv:
+            f = self.files.get(d.get("file_id")) if isinstance(d.get("file_id"), str) else None
+            if not f: raise BadRequest("Add the Blender file again.")
+            if d.get("kind") not in ("test", "full"): raise BadRequest("Choose a test or the full render.")
+            if not f["scene"]["camera"]: raise BadRequest("This scene has no active camera.")
+            s = clean_settings(d.get("settings"), f["scene"]); total = output_total(s, f["scene"])
+            if total > 99_999: raise BadRequest("That is more than 99,999 frames. Choose a shorter range or lower FPS.")
+            nums = test_frames(total) if d["kind"] == "test" else None
+            name = str(d.get("name") or f["name"].removesuffix(".blend")).strip()[:80] or "Untitled"
+            h = s["height"] or f["scene"]["height"]; jid = secrets.token_hex(4)
+            self.jobs.append({
+                "id": jid, "name": name, "file": f["name"], "file_id": f["file_id"], "kind": d["kind"], "status": "queued", "note": "", "settings": s,
+                "width": round(h * f["scene"]["width"] / f["scene"]["height"] / 2) * 2 if s["height"] else f["scene"]["width"], "height": h,
+                "frames_total": len(nums) if nums else total, "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "frame_numbers": nums,
+                "video": None, "estimate": None, "created": time.time(), "started": None, "finished": None, "error": None, "last": None,
+                "output_total": total, "base_fps": f["scene"]["fps"],
+                "folder": f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'render'}-{d['kind']}-{jid}"})
+            self._changed()
+
+    def act(self, jid, action, d):
+        with self.cv:
+            j = self.job(jid); st = j["status"]
+            if action == "cancel":
+                if st in ACTIVE: j["note"] = "Stopping"; self._interrupt("cancel")
+                elif st == "queued": j.update(status="cancelled", note="", finished=time.time())
+                else: raise BadRequest("This job is not running.")
+            elif action == "retry":
+                if st not in ("failed", "cancelled"): raise BadRequest("Only a failed or cancelled job can be retried.")
+                j.update(status="queued", error=None, note="", finished=None)
+                self.jobs.remove(j); self.jobs.append(j)
+            elif action == "full":
+                if j["kind"] != "test" or st != "done": raise BadRequest("Finish the test first.")
+                self.add_job({"file_id": j["file_id"], "name": j["name"], "kind": "full", "settings": j["settings"]})
+                new = self.jobs[-1]
+                if j["estimate"]: new["sec_per_frame"] = j["sec_per_frame"]
+            elif action == "move":
+                by = d.get("by")
+                if by not in (-1, 1) or isinstance(by, bool) or st != "queued": raise BadRequest("Only waiting jobs can be moved.")
+                q = [i for i, x in enumerate(self.jobs) if x["status"] == "queued"]; a = q.index(self.jobs.index(j)); b = a + by
+                if 0 <= b < len(q): self.jobs[q[a]], self.jobs[q[b]] = self.jobs[q[b]], self.jobs[q[a]]
+            elif action == "remove":
+                if st in ACTIVE: raise BadRequest("Cancel this job before removing it.")
+                self.jobs.remove(j)
+            elif action == "reveal":
+                if not os.path.isdir(self.out(j)): raise BadRequest("This job has no files yet.")
+                subprocess.run(["open", self.out(j)], check=False)
+            else: raise BadRequest("Unknown action.")
+            self._changed()
+
+    def set_queue(self, running):
+        if not isinstance(running, bool): raise BadRequest("Queue must be on or off.")
+        with self.cv:
+            self.running = running
+            if running and self.gpu["state"] == "error": self.gpu.update(state="off", note="")
+            self._changed()
+
+    def stop_gpu(self):
+        with self.cv:
+            self.running = False; self.close_now = True; self._interrupt("gpu"); self._changed()
+
+    def set_prefs(self, d):
+        with self.cv:
+            self.prefs = {"reserve_units": _int(d.get("reserve_units"), 0, 100_000, "Units to keep"),
+                          "idle_minutes": _int(d.get("idle_minutes"), 0, 60, "Idle minutes")}
+            self._changed()
+
+    def _changed(self): self.save(); self.cv.notify_all()
+    def _interrupt(self, why):
+        if not self.stop.is_set(): self.why = why; self.stop.set()
+
+    # ---------- the runner thread ----------
+    def _set_gpu(self, state, note="", **k):
+        with self.cv: self.gpu.update(state=state, note=note, **k)
+
+    def _close_gpu(self):
+        if self.gpu["state"] in ("off", "error"): return
+        self._set_gpu("stopping")
+        try: self.worker.close(); self._set_gpu("off", type=None, since=None)
+        except Exception as e:              # money may still be running: say so and keep trying
+            self._set_gpu("ready", f"The GPU did not stop: {e} Check Manage sessions in Colab.")
+            self.idle_since = time.time() - self.prefs["idle_minutes"] * 60 + 15
+        else: self.idle_since = None
+
+    def _blocked(self):
+        u = self.account.get("units")
+        if u is not None and u <= self.prefs["reserve_units"]: return "units", f"Paused. You have {u} units left and chose to keep {self.prefs['reserve_units']}."
+        if self.disk_gb() < MIN_DISK_GB: return "disk", "Paused. This Mac is almost out of disk space."
+        return None, ""
+
+    def _loop(self):
+        checked = 0
+        while True:
+            if time.time() - checked > 15 or self.worker.mode == "simulated":
+                checked = time.time()
+                try: self.account = self.worker.account()
+                except Exception: self.account = {**self.account, "connected": False}
+            with self.cv:
+                if self.quit: break
+                j = next((x for x in self.jobs if x["status"] == "queued"), None) if self.running else None
+                if j:
+                    self.stop.clear(); self.why = None
+                    why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
+                    if why: self.running = False; j["note"] = note; self.save(); j = None
+                    else: j.update(status="preparing", note="Starting", error=None, started=j["started"] or time.time()); self.save()
+            if j:
+                try: self._run(j)
+                except Exception as e: self._end(j, "failed", str(e) if isinstance(e, WorkerError) else f"Something went wrong: {e}")
+                self.idle_since = time.time()
+                continue
+            idle = self.idle_since is not None and time.time() - self.idle_since >= self.prefs["idle_minutes"] * 60
+            if self.close_now or (self.gpu["state"] == "ready" and idle):
+                self.close_now = False; self._close_gpu(); continue
+            with self.cv: self.cv.wait(1)
+        self._close_gpu()
+
+    def _end(self, j, status, error=None):
+        with self.cv:
+            j.update(status=status, note="", error=error, finished=None if status == "queued" else time.time())
+            if self.gpu["state"] == "busy": self.gpu["state"] = "ready"
+            self._changed()
+
+    def _stopped(self, j):
+        """True if something asked this job to stop; puts it in the right place."""
+        if not self.stop.is_set(): return False
+        if self.why == "cancel": self._end(j, "cancelled"); return True
+        self._end(j, "queued")
+        with self.cv:
+            self.running = False
+            j["note"] = self._blocked()[1] or "Paused because the GPU was stopped."; self._changed()
+        if self.why in ("units", "disk"): self._close_gpu()
+        return True
+
+    def _run(self, j):
+        want = j["settings"]["gpu"]; os.makedirs(self.out(j), exist_ok=True)
+        todo = self.missing(j)
+        with self.cv: j["frames_done"] = j["frames_total"] - len(todo); self.save()
+        if todo:
+            if self.gpu["state"] == "ready" and self.gpu["type"] != want: self._close_gpu()
+            if self.gpu["state"] in ("off", "error"):
+                self._set_gpu("starting", type=want, since=time.time())
+                try: self.worker.open(want, RATE[want], self.stop)
+                except WorkerError as e:    # not this job's fault: keep it waiting
+                    self._set_gpu("error", str(e), type=None, since=None)
+                    self._end(j, "queued")
+                    with self.cv: self.running = False; j["note"] = str(e); self._changed()
+                    return
+                self._set_gpu("ready")
+            if self._stopped(j): return
+            self._set_gpu("busy")
+            with self.cv: j.update(note="Loading the scene")
+            t = tick = time.time(); times = []; first = True
+            for n in self.worker.render(j, self.blend(j["file_id"]), todo, self.out(j), self.stop):
+                now = time.time()
+                if not first: times = (times + [now - t])[-30:]   # the first frame also loads the scene
+                first = False; t = now
+                with self.cv:
+                    if times: j["sec_per_frame"] = round(sum(times) / len(times), 2)
+                    j["units_used"] += (RATE[want] or 0) * (now - tick) / 3600; tick = now
+                    j.update(status="rendering", frames_done=j["frames_done"] + 1, last=n, note=f"Rendering frame {n}")
+                    self.account = self.worker.account() if self.worker.mode == "simulated" else self.account
+                    self.save()
+                why, _ = self._blocked()
+                if why: self._interrupt(why)
+            with self.cv: j["units_used"] += (RATE[want] or 0) * (time.time() - tick) / 3600
+            left = self.missing(j)
+            if (left or self.why == "cancel") and self._stopped(j): return
+            if left: raise WorkerError(f"{len(left)} frame(s) did not arrive. Retry renders only those.")
+        with self.cv: j.update(status="finishing", note="Making the video" if j["kind"] == "full" and j["settings"]["video"] else "Finishing"); self.save()
+        if self.gpu["state"] == "busy": self._set_gpu("ready")
+        if j["kind"] == "test":
+            spf = j["sec_per_frame"]; rate = RATE[want]
+            if spf: j["estimate"] = {"seconds": round(spf * j["output_total"]), "units": round(spf * j["output_total"] * rate / 3600, 1) if rate else None}
+        elif j["settings"]["video"]: self._video(j)
+        self._end(j, "done")
+
+    def _video(self, j):
+        part = os.path.join(self.out(j), "video.part.mp4"); fps = j["settings"]["fps"] or j["base_fps"]
+        try:
+            p = subprocess.run([self.ffmpeg, "-v", "error", "-y", "-framerate", str(fps), "-start_number", "1", "-i", os.path.join(self.out(j), "%05d.png"),
+                                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", part], capture_output=True, text=True)
+        except FileNotFoundError: raise WorkerError("All frames are done, but ffmpeg is not installed, so there is no video.")
+        if p.returncode: raise WorkerError(f"All frames are done, but the video failed: {p.stderr.strip()[-200:]}")
+        os.replace(part, os.path.join(self.out(j), "video.mp4")); j["video"] = True

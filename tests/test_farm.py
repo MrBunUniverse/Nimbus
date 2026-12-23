@@ -1,0 +1,142 @@
+"""python3 -m unittest -v   (simulated GPU, never touches Colab)"""
+import http.client, json, os, tempfile, threading, time, unittest
+from farm.jobs import BadRequest, Farm, clean_settings, output_total, test_frames as spread
+from farm.server import make_server
+from farm.worker import Simulator, WorkerError
+
+SCENE = {"width": 1440, "height": 810, "samples": 16, "fps": 24, "frame_start": 1, "frame_end": 12, "camera": True,
+         "bounces": {"total": 3, "diffuse": 2, "glossy": 3, "transmission": 3, "transparent": 3}}
+SET = {"gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 12, "bounces": {}, "video": True}
+
+
+class Base(unittest.TestCase):
+    speed = 0.02
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(); self.w = Simulator(self.speed, 0.02); self.f = self.make(); self.f.start()
+        self.f.add_file("f1", "Scene.blend", 1, {"scene": SCENE, "warnings": []})
+    def make(self): return Farm(self.dir.name, self.w)
+    def tearDown(self): self.f.close(); self.dir.cleanup()
+    def add(self, kind="full", **s): self.f.add_job({"file_id": "f1", "name": "A", "kind": kind, "settings": {**SET, **s}}); return self.f.jobs[-1]
+    def until(self, fn, what="condition", t=15):
+        end = time.time() + t
+        while time.time() < end:
+            if fn(): return
+            time.sleep(0.01)
+        self.fail(f"timeout: {what}: {[(j['status'], j['error'], j['note']) for j in self.f.jobs]} {self.f.gpu}")
+    def done(self, j, st="done"): self.until(lambda: j["status"] == st, st)
+
+
+class Queue(Base):
+    def test_full_job_makes_every_frame_and_video(self):
+        j = self.add(); self.done(j)
+        self.assertEqual(j["frames_done"], 12); self.assertEqual(self.f.missing(j), [])
+        self.assertGreater(os.path.getsize(os.path.join(self.f.out(j), "video.mp4")), 1000)
+        self.assertEqual((j["width"], j["height"]), (1920, 1080))
+
+    def test_test_job_then_full(self):
+        j = self.add("test"); self.done(j)
+        self.assertEqual(j["frame_numbers"], [1, 4, 7, 9, 12]); self.assertIsNotNone(j["estimate"]); self.assertIsNone(j["video"])
+        self.f.act(j["id"], "full", {}); k = self.f.jobs[-1]; self.assertEqual(k["kind"], "full"); self.done(k)
+
+    def test_cancel_keeps_frames_and_retry_fills_the_rest(self):
+        j = self.add(frame_end=60); self.until(lambda: j["frames_done"] >= 3); self.f.act(j["id"], "cancel", {}); self.done(j, "cancelled")
+        kept = {n: os.stat(self.f.frame(j, n)).st_mtime_ns for n in range(1, 4)}
+        self.f.act(j["id"], "retry", {}); self.done(j)
+        self.assertEqual(kept, {n: os.stat(self.f.frame(j, n)).st_mtime_ns for n in range(1, 4)}); self.assertEqual(j["frames_done"], 60)
+
+    def test_stop_gpu_requeues_pauses_and_turns_off(self):
+        j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.f.stop_gpu()
+        self.until(lambda: self.f.gpu["state"] == "off"); self.assertEqual(j["status"], "queued"); self.assertFalse(self.f.running); self.assertEqual(self.w.rate, 0)
+        self.f.set_queue(True); self.done(j)
+
+    def test_cancel_then_stop_gpu_still_turns_off(self):
+        j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.f.act(j["id"], "cancel", {}); self.f.stop_gpu()
+        self.until(lambda: self.f.gpu["state"] == "off"); self.assertEqual(j["status"], "cancelled")
+
+    def test_idle_gpu_turns_off(self):
+        self.f.set_prefs({"reserve_units": 5, "idle_minutes": 0}); self.done(self.add("test")); self.until(lambda: self.f.gpu["state"] == "off")
+
+    def test_unit_reserve_stops_paid_work(self):
+        j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.w.units = 4
+        self.until(lambda: self.f.gpu["state"] == "off"); self.assertEqual(j["status"], "queued"); self.assertIn("units left", j["note"]); self.assertFalse(self.f.running)
+
+    def test_no_gpu_keeps_job_waiting(self):
+        def no(*a): raise WorkerError("Colab has no L4 free right now.")
+        self.w.open = no; j = self.add(); self.until(lambda: self.f.gpu["state"] == "error"); self.until(lambda: not self.f.running)
+        self.assertEqual(j["status"], "queued"); self.assertIn("no L4", j["note"])
+
+    def test_failed_job_does_not_block_the_next(self):
+        real = self.w.render
+        def flaky(job, *a):
+            if job["name"] == "bad": raise WorkerError("Broken scene.")
+            yield from real(job, *a)
+        self.w.render = flaky
+        with self.f.cv: a = self.add(); a["name"] = "bad"; b = self.add()
+        self.done(a, "failed"); self.assertEqual(a["error"], "Broken scene."); self.done(b)
+
+    def test_gpu_that_will_not_stop_is_reported_not_hidden(self):
+        real = self.w.close; self.f.set_prefs({"reserve_units": 5, "idle_minutes": 0})
+        def no(): raise WorkerError("No internet.")
+        self.w.close = no; self.done(self.add("test")); self.until(lambda: "did not stop" in self.f.gpu["note"]); self.assertEqual(self.f.gpu["state"], "ready"); self.w.close = real
+
+    def test_restart_requeues_but_never_spends_by_itself(self):
+        j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2)
+        with open(self.f.path) as f: snap = f.read()
+        self.assertIn('"rendering"', snap); self.f.close()
+        with open(self.f.path, "w") as f: f.write(snap)
+        self.f = self.make().start(); time.sleep(.1); k = self.f.jobs[0]
+        self.assertEqual(k["status"], "queued"); self.assertFalse(self.f.running); self.assertEqual(self.f.gpu["state"], "off")
+        self.f.set_queue(True); self.done(k)
+
+    def test_move(self):
+        self.f.set_queue(False); a, b, c = self.add(), self.add(), self.add(); self.f.act(c["id"], "move", {"by": -1})
+        self.assertEqual([x["id"] for x in self.f.jobs], [a["id"], c["id"], b["id"]])
+
+
+class Settings(unittest.TestCase):
+    def test_fps_keeps_length(self):
+        s = {**SCENE, "frame_end": 1945}
+        for fps, n in ((None, 1945), (24, 1945), (30, 2431), (60, 4862)):
+            self.assertEqual(output_total(clean_settings({**SET, "frame_end": 1945, "fps": fps}, s), s), n)
+    def test_spread(self): self.assertEqual(spread(1945), [1, 487, 973, 1459, 1945]); self.assertEqual(spread(2), [1, 2]); self.assertEqual(spread(1), [1])
+    def test_bad(self):
+        for bad in ({"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"bounces": {"total": -1}}, {"bounces": 3}):
+            with self.assertRaises(BadRequest, msg=bad): clean_settings({**SET, **bad}, SCENE)
+
+
+class Http(Base):
+    def setUp(self):
+        super().setUp()
+        def reader(p):
+            with open(p, "rb") as f:
+                if f.read(7) != b"BLENDER": raise ValueError("This is not a Blender file.")
+            return {"scene": SCENE, "warnings": []}
+        self.s = make_server(self.f, 0, reader); threading.Thread(target=self.s.serve_forever, daemon=True).start()
+    def tearDown(self): self.s.shutdown(); self.s.server_close(); super().tearDown()
+    def call(self, m, p, body=None, **h):
+        c = http.client.HTTPConnection("127.0.0.1", self.s.server_port, timeout=10)
+        c.request(m, p, body if isinstance(body, bytes) else json.dumps(body) if body is not None else None, {k.replace("_", "-"): v for k, v in h.items()})
+        r = c.getresponse(); b = r.read(); c.close(); return r, b
+
+    def test_upload_render_and_download(self):
+        r, b = self.call("POST", "/api/files?name=..%2F..%2FMy%20Scene.blend", b"BLENDER" + b"x" * 3_000_000); self.assertEqual(r.status, 200, b)
+        f = json.loads(b); self.assertEqual(f["name"], "My Scene.blend")
+        r, b = self.call("POST", "/api/jobs", {"file_id": f["file_id"], "name": "<b>x", "kind": "full", "settings": SET}); self.assertEqual(r.status, 200, b)
+        j = self.f.jobs[-1]; self.done(j); v = json.loads(self.call("GET", "/api/state")[1])["jobs"][-1]
+        self.assertEqual(self.call("GET", v["latest"])[1][:4], b"\x89PNG")
+        r, b = self.call("GET", v["video"], Range="bytes=0-99"); self.assertEqual((r.status, len(b)), (206, 100))
+        r, b = self.call("GET", v["video"], Range="bytes=999999999-"); self.assertEqual(r.status, 416)
+    def test_rejects(self):
+        self.assertEqual(self.call("POST", "/api/files?name=a.blend", b"nope")[0].status, 400)
+        self.assertEqual([x for x in os.listdir(os.path.join(self.dir.name, "files"))], [])
+        self.assertEqual(self.call("POST", "/api/files?name=a.txt", b"BLENDER")[0].status, 400)
+        self.assertEqual(self.call("POST", "/api/jobs", b"{bad")[0].status, 400)
+        self.assertEqual(self.call("POST", "/api/jobs/zz/cancel", {})[0].status, 404)
+        self.assertEqual(self.call("POST", "/api/jobs/ab/cancel", {})[0].status, 400)
+    def test_other_websites_are_blocked(self):
+        self.assertEqual(self.call("POST", "/api/gpu/stop", {}, Origin="https://evil.example")[0].status, 403)
+        self.assertEqual(self.call("GET", "/api/state", Host="evil.example")[0].status, 403)
+        self.assertEqual(self.call("GET", "/..%2frun.py")[0].status, 404); self.assertEqual(self.call("GET", "/%2e%2e/farm/jobs.py")[0].status, 404)
+
+
+if __name__ == "__main__": unittest.main()
