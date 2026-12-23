@@ -53,7 +53,7 @@ p {
 h1,
 h2 {
   font-size: 21px;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.016em;
   line-height: 1.2;
 }
 h3 {
@@ -205,7 +205,6 @@ h1 svg {
   background: var(--red);
 }
 #stop,
-#warnings,
 #offline,
 .failed,
 #detail.failed {
@@ -242,7 +241,12 @@ main {
   font-size: 14px;
   margin-bottom: 18px;
 }
-#notes {
+#notes.failed {
+  color: var(--red);
+  font-weight: 600;
+}
+#notes,
+#warnings {
   color: var(--warn);
 }
 #notes:empty {
@@ -276,6 +280,18 @@ dialog {
   padding: 0 24px;
   min-height: 44px;
 }
+#empty.compact {
+  min-height: 0;
+  padding: 20px;
+}
+#empty.compact .stack,
+#empty.compact p {
+  display: none;
+}
+#empty.compact h2 {
+  font-size: 19px;
+  margin-bottom: 12px;
+}
 .stack {
   position: relative;
   margin-bottom: 32px;
@@ -296,6 +312,7 @@ dialog {
 .stack:after {
   content: '';
   position: absolute;
+  inset: 0;
   transform: rotate(-14deg) translate(-14px, -4px);
   z-index: -2;
   background: var(--fill);
@@ -345,6 +362,15 @@ dialog {
 .line {
   justify-content: space-between;
 }
+#spec,
+#scene,
+#title,
+#sceneName {
+  text-wrap: balance;
+}
+dialog h2[autofocus]:focus {
+  outline: none;
+}
 .info h2 {
   font-size: 27px;
   margin: 16px 0 5px;
@@ -361,6 +387,12 @@ dialog {
 #eta {
   font-weight: 500;
 }
+#meter div {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+#meter,
 progress {
   display: block;
   width: 100%;
@@ -387,6 +419,12 @@ progress::-webkit-progress-value {
   margin-top: auto;
   padding-top: 22px;
   flex-wrap: wrap;
+}
+.add {
+  margin-right: -5px;
+}
+#actions button:not(.primary) {
+  margin-left: -5px;
 }
 #actions .primary {
   width: 100%;
@@ -426,6 +464,15 @@ progress::-webkit-progress-value {
   padding: 15px 20px;
   gap: 16px;
   box-shadow: none;
+}
+.thumb {
+  width: 88px;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.thumb + svg {
+  display: none;
 }
 .row > svg {
   width: 40px;
@@ -494,9 +541,33 @@ select {
   font-weight: 400;
   font-size: 16px;
 }
+select {
+  appearance: none;
+  padding-right: 30px;
+}
+label:has(select) {
+  position: relative;
+}
+label:has(select)::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  bottom: 17px;
+  width: 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
 input::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+@media (min-width: 520px) {
+  #bounces {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 details {
   margin: 20px 0;
@@ -530,6 +601,11 @@ footer {
   justify-content: flex-end;
   margin-top: 26px;
 }
+/* Test comes first in the page so Enter runs it, but sits on the right */
+#settings footer {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
 footer button {
   min-height: 42px;
 }
@@ -542,6 +618,51 @@ footer button {
 video {
   width: 100%;
   max-height: 70vh;
+}
+#still {
+  width: 1080px;
+}
+#still img {
+  width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+}
+.strip {
+  display: flex;
+  gap: 5px;
+  margin-top: 10px;
+  max-width: 340px;
+}
+.strip button {
+  padding: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.strip img {
+  width: 100%;
+  display: block;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+@keyframes shade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    animation: enter 200ms ease-out;
+  }
+  dialog[open]::backdrop {
+    animation: shade 200ms ease-out;
+  }
+  #meter div {
+    transition: width 400ms ease-out;
+  }
 }
 @media (max-width: 950px) {
   .bar {
@@ -617,6 +738,9 @@ video {
     margin-left: auto;
     min-height: 32px;
   }
+  select {
+    font-size: 14px;
+  }
   #count,
   #speed {
     font-size: 13px;
@@ -626,63 +750,4 @@ video {
   button {
     transition: none;
   }
-}
-#still {
-  width: 1080px;
-}
-#still img {
-  width: 100%;
-  max-height: 72vh;
-  object-fit: contain;
-}
-.strip {
-  display: flex;
-  gap: 5px;
-  margin-top: 10px;
-  max-width: 340px;
-}
-.strip button {
-  padding: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-.strip img {
-  width: 100%;
-  display: block;
-}
-#notes.failed {
-  color: var(--red);
-}
-.controls .primary {
-  color: var(--blue);
-}
-.stack:before,
-.stack:after {
-  inset: 0;
-}
-#spec,
-#scene {
-  text-wrap: balance;
-}
-#empty.compact {
-  min-height: 0;
-  padding: 20px;
-}
-#empty.compact .stack,
-#empty.compact p {
-  display: none;
-}
-#empty.compact h2 {
-  font-size: 19px;
-  margin-bottom: 12px;
-}
-#actions button.primary {
-  color: white;
-}
-#notes.failed {
-  font-weight: 600;
-}
-#title,
-#sceneName {
-  text-wrap: balance;
 }

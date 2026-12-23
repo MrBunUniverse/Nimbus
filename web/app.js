@@ -123,7 +123,7 @@ function actions(parent, j) {
         $('video')
           .play()
           .catch(() => {})
-      })
+      }).classList.toggle('primary', j.kind === 'full' && j.status === 'done' && parent.id === 'actions')
     if (j.output_dir) button(parent, 'Show in Finder', act('reveal'))
     button(parent, 'Remove', () =>
       confirmAction(
@@ -145,11 +145,14 @@ function spec(j) {
     s.fps && s.fps + ' fps',
   ]
     .filter(Boolean)
-    .join(' · ')
+    .map((value) => value.replaceAll(' ', '\u00a0'))
+    .join('\u00a0· ')
 }
 const estimate = (j) =>
   j.estimate
-    ? 'Full render ≈ ' + time(j.estimate.seconds) + ' · ' + fmt(j.estimate.units) + ' units'
+    ? 'Full render ≈ ' +
+      time(j.estimate.seconds) +
+      (j.estimate.units == null ? '' : ' · ' + fmt(j.estimate.units) + ' units')
     : ''
 const signature = (j) =>
   JSON.stringify([
@@ -235,7 +238,11 @@ function feature(j) {
   const pct = j.frames_total ? (100 * j.frames_done) / j.frames_total : 0
   put('#percent', Math.floor(pct) + '%')
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
-  $('#progress progress').value = pct
+  $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
+  $('#meter div').style.width = pct + '%'
+  const tab =
+    j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : labels[j.status]
+  put('title', tab + ' · ' + j.name)
   put('#count', fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
   put('#speed', j.sec_per_frame == null ? '' : fmt(j.sec_per_frame) + ' s/frame')
   put(
@@ -247,7 +254,7 @@ function feature(j) {
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
       ]
         .filter(Boolean)
-        .join(' · '),
+        .join('\u00a0· '),
   )
   $('#detail').className = j.error ? 'failed' : ''
   put('#estimate', estimate(j))
@@ -266,7 +273,7 @@ function rows(parent, list) {
       row.querySelector('h3').textContent = j.name
       row.querySelector('p').textContent = [labels[j.status], spec(j), estimate(j)]
         .filter(Boolean)
-        .join(' · ')
+        .join('\u00a0· ')
       actions(row.lastElementChild, j)
       if (j.kind === 'test' && j.status === 'done') {
         const strip = document.createElement('div')
@@ -279,6 +286,16 @@ function rows(parent, list) {
       }
     }
     old.delete(key)
+    const thumb = row.querySelector('img.thumb')
+    if (j.latest?.startsWith('/api/jobs/')) {
+      const image = thumb || new Image()
+      if (!thumb) {
+        image.className = 'thumb'
+        image.alt = ''
+        row.prepend(image)
+      }
+      if (image.getAttribute('src') !== j.latest) image.src = j.latest
+    } else thumb?.remove()
     const note = row.querySelector('p:nth-of-type(2)')
     note.textContent = j.error || (j.status === 'queued' && j.note) || ''
     note.className = j.error ? 'failed' : ''
@@ -309,7 +326,7 @@ function update(data) {
       .join(' '),
   )
   $('#gpu').className = g.state === 'off' ? '' : 'on'
-  put('#balance', fmt(a.units) + ' units left · ' + fmt(a.rate) + '/h')
+  put('#balance', fmt(a.units) + ' units left' + (a.rate > 0 ? ' · ' + fmt(a.rate) + '/h' : ''))
   const active = jobs.find((j) => ['preparing', 'rendering', 'finishing'].includes(j.status))
   const queued = jobs.filter((j) => j.status === 'queued')
   const past = jobs
@@ -332,12 +349,15 @@ function update(data) {
       .filter(Boolean)
       .join('\n'),
   )
-  $('#notes').className = g.state === 'error' ? 'failed' : ''
+  $('#notes').className = g.state === 'error' || g.note ? 'failed' : ''
   $('#empty').hidden = !!hero
   $('#empty').classList.toggle('compact', queued.length > 0)
   $('#feature').hidden = !hero
   if (hero) feature(hero)
-  else current = pending = null
+  else {
+    current = pending = null
+    put('title', 'Render Farm')
+  }
   $('#queue').hidden = !jobs.length && data.queue_running
   put('#total', queued.length)
   put('#pause', data.queue_running ? 'Pause queue' : 'Resume queue')
@@ -374,6 +394,12 @@ prefs.onsubmit = (e) => {
   )
 }
 const form = $('#settings')
+$('#sceneName').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.repeat) {
+    e.preventDefault()
+    form.requestSubmit(form.querySelector('[value="test"]'))
+  }
+}
 const fields = form.elements
 const bounceKeys = ['total', 'diffuse', 'glossy', 'transmission', 'transparent']
 for (const key of bounceKeys) {
@@ -393,17 +419,14 @@ function configure(file) {
   put('#sceneName', file.name.replaceAll('_', '_\u200b'))
   put(
     '#scene',
-    s.width +
-      ' × ' +
-      s.height +
-      ' · ' +
-      s.samples +
-      ' samples · ' +
-      s.fps +
-      ' fps · Frames ' +
-      s.frame_start +
-      '–' +
-      s.frame_end,
+    [
+      s.width + ' × ' + s.height,
+      s.samples + ' samples',
+      s.fps + ' fps',
+      'Frames ' + s.frame_start + '–' + s.frame_end,
+    ]
+      .map((value) => value.replaceAll(' ', '\u00a0'))
+      .join('\u00a0· '),
   )
   put('#warnings', [...file.warnings, !s.camera && 'No scene camera found.'].filter(Boolean).join('\n'))
   fields.gpu.replaceChildren()

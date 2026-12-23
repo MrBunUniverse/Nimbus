@@ -56,7 +56,7 @@
           <p id="spec"></p>
           <div id="progress">
             <div class="line"><strong id="percent"></strong><span id="eta"></span></div>
-            <progress max="100" aria-label="Render progress"></progress>
+            <div id="meter" role="progressbar" aria-label="Render progress"><div></div></div>
             <div class="line"><span id="count"></span><span id="speed"></span></div>
           </div>
           <p id="detail"></p>
@@ -88,7 +88,7 @@
     <dialog id="new" aria-labelledby="sceneName">
       <form id="settings">
         <div class="line">
-          <h2 id="sceneName"></h2>
+          <h2 id="sceneName" autofocus tabindex="-1"></h2>
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
         <p id="scene"></p>
@@ -105,7 +105,7 @@
             </select></label
           >
           <label>Samples<input name="samples" type="number" min="1" /></label>
-          <label>FPS<input name="fps" type="number" min="1" step="any" /></label>
+          <label>FPS<input name="fps" type="number" min="1" step="1" /></label>
         </div>
         <p>Higher FPS adds frames and keeps the same video length.</p>
         <div class="grid">
@@ -121,16 +121,16 @@
           >Make video<input type="checkbox" name="video" role="switch" checked
         /></label>
         <footer>
-          <button value="full">Render all</button
-          ><button class="primary" value="test">Test 5 frames</button>
+          <button class="primary" value="test">Test 5 frames</button>
+          <button value="full">Render all</button>
         </footer>
       </form>
     </dialog>
     <dialog id="prefs" aria-labelledby="pt">
       <form>
-        <h2 id="pt">Preferences</h2>
+        <h2 id="pt" autofocus tabindex="-1">Preferences</h2>
         <label
-          >Stop when units reach<input name="reserve_units" required min="0" step="any" type="number"
+          >Stop when units reach<input name="reserve_units" required min="0" step="1" type="number"
         /></label>
         <label
           >Minutes idle before GPU turns off<input name="idle_minutes" required min="0" type="number"
