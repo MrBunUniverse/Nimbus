@@ -1,9 +1,17 @@
-"""Where frames come from. The Colab worker will have the same five methods as this simulator."""
+"""Where frames come from. The Colab worker (colab.py) has the same methods as this simulator."""
 import os, struct, time, zlib
 
 
 class WorkerError(Exception):
     """A plain sentence the user can act on."""
+
+
+class NoGpu(WorkerError):
+    """Colab is full. Waiting helps."""
+
+
+class GpuLost(WorkerError):
+    """The session is gone, the job is fine."""
 
 
 def fake_png(n, total, w=960, h=540):
@@ -35,7 +43,7 @@ class Simulator:
         self.account(); self.rate = 0.0
 
     def render(self, job, blend, todo, out, stop):
-        """Yield each frame number once its complete PNG is in `out`."""
+        """Yield each frame number once its complete PNG is in `out`. May yield None while waiting."""
         for n in todo:
             if stop.wait(self.frame_seconds): return
             part = os.path.join(out, f"{n:05d}.part")

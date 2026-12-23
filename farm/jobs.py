@@ -1,12 +1,14 @@
 """Job queue: one GPU, one job at a time. Frames on disk are the truth, so any job can resume."""
 import json, math, os, re, secrets, shutil, subprocess, threading, time
 
-from .worker import WorkerError
+from .worker import GpuLost, NoGpu, WorkerError
 
 GPUS = [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": None, "blurb": "Heavy scenes"}]
 RATE = {g["id"]: g["rate"] for g in GPUS}
 ACTIVE = ("preparing", "rendering", "finishing")
 MIN_DISK_GB = 2
+RETRY = 300                 # seconds between tries when Colab has no free GPU
+CHECK = 60                  # seconds between looks at the unit balance
 
 
 class BadRequest(Exception): pass
@@ -75,6 +77,8 @@ class Farm:
         self.close_now = False              # Stop GPU was pressed
         self.gpu = {"state": "off", "type": None, "since": None, "note": ""}
         self.idle_since = None
+        self.retry_at = 0                   # no new GPU before this time
+        self.checked = 0; self.units_at = time.time()
         self.account = {"connected": False, "units": None, "rate": 0, "other_sessions": 0}
         s = {}
         if os.path.exists(self.path):
@@ -91,7 +95,7 @@ class Farm:
 
     def close(self):
         with self.cv: self.quit = True; self._interrupt("gpu"); self.cv.notify_all()
-        self.thread.join(60)
+        if self.thread.ident: self.thread.join(400)               # a request for a GPU may be under way: wait, then turn it off
 
     # ---------- reading ----------
     def save(self):
@@ -199,7 +203,7 @@ class Farm:
     def set_queue(self, running):
         if not isinstance(running, bool): raise BadRequest("Queue must be on or off.")
         with self.cv:
-            self.running = running
+            self.running = running; self.retry_at = 0
             if running and self.gpu["state"] == "error": self.gpu.update(state="off", note="")
             self._changed()
 
@@ -232,29 +236,48 @@ class Farm:
 
     def _blocked(self):
         u = self.account.get("units")
+        if u is not None and self.worker.mode != "simulated" and self.gpu["type"]:      # what was used since the last answer from Colab
+            u = round(u - (RATE[self.gpu["type"]] or 0) * (time.time() - self.units_at) / 3600, 2)
         if u is not None and u <= self.prefs["reserve_units"]: return "units", f"Paused. You have {u} units left and chose to keep {self.prefs['reserve_units']}."
         if self.disk_gb() < MIN_DISK_GB: return "disk", "Paused. This Mac is almost out of disk space."
         return None, ""
 
+    def _check_account(self):
+        if time.time() - self.checked < CHECK and self.worker.mode != "simulated": return
+        self.checked = time.time()
+        try: self.account = self.worker.account(); self.units_at = self.checked
+        except Exception: self.account = {**self.account, "connected": False}
+
+    def _later(self, j, seconds, note):
+        """Keep the job first in line and try again by itself."""
+        self._end(j, "queued"); self.retry_at = time.time() + seconds
+        with self.cv: j["note"] = f"{note} Trying again at {time.strftime('%-I:%M %p', time.localtime(self.retry_at))}."; self._changed()
+
+    def _pause(self, j, note):
+        self._end(j, "queued")
+        with self.cv: self.running = False; j["note"] = note; self._changed()
+
     def _loop(self):
-        checked = 0
         while True:
-            if time.time() - checked > 15 or self.worker.mode == "simulated":
-                checked = time.time()
-                try: self.account = self.worker.account()
-                except Exception: self.account = {**self.account, "connected": False}
+            self._check_account()
             with self.cv:
                 if self.quit: break
-                j = next((x for x in self.jobs if x["status"] == "queued"), None) if self.running else None
+                j = next((x for x in self.jobs if x["status"] == "queued"), None) if self.running and time.time() >= self.retry_at else None
                 if j:
                     self.stop.clear(); self.why = None
                     why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
                     if why: self.running = False; j["note"] = note; self.save(); j = None
                     else: j.update(status="preparing", note="Starting", error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
             if j:
+                before = j["frames_done"]
                 try: self._run(j)
+                except GpuLost as e:
+                    self._close_gpu()       # also makes sure that nothing keeps running
+                    if self._stopped(j): pass
+                    elif j["frames_done"] > before: self._later(j, 30, str(e))
+                    else: self._pause(j, str(e))
                 except Exception as e: self._end(j, "failed", str(e) if isinstance(e, WorkerError) else f"Something went wrong: {e}")
-                self.idle_since = time.time()
+                self.idle_since = time.time(); self.checked = 0
                 continue
             idle = self.idle_since is not None and time.time() - self.idle_since >= self.prefs["idle_minutes"] * 60
             if self.close_now or (self.gpu["state"] == "ready" and idle):
@@ -285,21 +308,25 @@ class Farm:
         todo = self.missing(j)
         with self.cv: j["frames_done"] = j["frames_total"] - len(todo); self.save()
         if todo:
-            if self.gpu["state"] == "ready" and self.gpu["type"] != want: self._close_gpu()
+            if self.gpu["state"] == "ready" and (self.gpu["type"] != want or self.gpu["note"]):
+                self._close_gpu()
+                if self.gpu["state"] != "off": return self._later(j, 60, "The last GPU did not stop yet.")
             if self.gpu["state"] in ("off", "error"):
                 self._set_gpu("starting", type=want, since=time.time())
                 try: self.worker.open(want, RATE[want], self.stop)
-                except WorkerError as e:    # not this job's fault: keep it waiting
-                    self._set_gpu("error", str(e), type=None, since=None)
-                    self._end(j, "queued")
-                    with self.cv: self.running = False; j["note"] = str(e); self._changed()
-                    return
+                except Exception as e:      # not this job's fault: keep it waiting
+                    said = str(e) if isinstance(e, WorkerError) else f"Something went wrong: {e}"
+                    self._set_gpu("ready"); self._close_gpu()       # it may have started before it failed
+                    if self._stopped(j): return
+                    if self.gpu["state"] == "off" and not isinstance(e, NoGpu): self._set_gpu("error", said)
+                    return self._later(j, RETRY, said) if isinstance(e, NoGpu) else self._pause(j, said)
                 self._set_gpu("ready")
             if self._stopped(j): return
             self._set_gpu("busy")
             with self.cv: j.update(note="Loading the scene")
             t = tick = time.time(); times = []; first = True
             for n in self.worker.render(j, self.blend(j["file_id"]), todo, self.out(j), self.stop):
+                if n is None: self._watch_limits(); continue
                 now = time.time()
                 if not first: times = (times + [now - t])[-30:]   # the first frame also loads the scene
                 first = False; t = now
@@ -307,10 +334,8 @@ class Farm:
                     if times: j["sec_per_frame"] = round(sum(times) / len(times), 2)
                     j["units_used"] += (RATE[want] or 0) * (now - tick) / 3600; tick = now
                     j.update(status="rendering", frames_done=j["frames_done"] + 1, last=n, note=f"Rendering frame {n}")
-                    self.account = self.worker.account() if self.worker.mode == "simulated" else self.account
                     self.save()
-                why, _ = self._blocked()
-                if why: self._interrupt(why)
+                self._watch_limits()
             with self.cv: j["units_used"] += (RATE[want] or 0) * (time.time() - tick) / 3600
             left = self.missing(j)
             if (left or self.why == "cancel") and self._stopped(j): return
@@ -322,6 +347,11 @@ class Farm:
             if spf: j["estimate"] = {"seconds": round(spf * j["output_total"]), "units": round(spf * j["output_total"] * rate / 3600, 1) if rate else None}
         elif j["settings"]["video"]: self._video(j)
         self._end(j, "done")
+
+    def _watch_limits(self):
+        self._check_account()
+        why, _ = self._blocked()
+        if why: self._interrupt(why)
 
     def _video(self, j):
         part = os.path.join(self.out(j), "video.part.mp4"); fps = j["settings"]["fps"] or j["base_fps"]

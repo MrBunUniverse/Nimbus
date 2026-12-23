@@ -1,0 +1,121 @@
+"""The real worker against a pretend Colab in this process: same remote.py, a fake Blender, no network and no units."""
+import os, sys, tempfile, time, unittest
+
+import farm.jobs as jobs
+from farm import remote
+from farm.colab import Colab
+from farm.jobs import Farm
+
+BLENDER = """#!{python}
+import json, os, sys, time
+sys.path.insert(0, {root!r})
+from farm.worker import fake_png
+job, out = sys.argv[-2:]; spec = json.load(open(job))
+for n in spec["frames"]:
+    time.sleep(.05)
+    if spec["samples"] == 666: print("Error: System is out of GPU memory"); sys.exit(1)
+    p = os.path.join(out, "tmp"); open(p, "wb").write(fake_png(n, 9, 64, 36)); os.replace(p, os.path.join(out, f"{{n:05d}}.png"))
+"""
+
+
+class FakeColab(Colab):
+    """Replaces only the command line."""
+    def __init__(self, vm):
+        super().__init__("colab", pause=.05); self.vm, self.sessions, self.calls = vm, {"other-gpu": "?"}, []
+        self.full = self.offline = self.drop = 0; self.stuck = False; self.units = 100.0; self.made = 0
+        remote._unassign = lambda: self.sessions.pop(f"vm-{self.made}", None)
+
+    def _run(self, cmd, *a, timeout=90):
+        self.calls.append((cmd, *a)); mine = f"vm-{self.made}"
+        if self.offline: return 1, "no internet"
+        if cmd == "sessions": return 0, "\n".join(f"[{n}] {e} | Hardware: L4 | Shape: Standard" for e, n in self.sessions.items()) or "[colab] No active sessions found on server."
+        if cmd == "usage": return 0, f"Current balance: {self.units:.2f} compute units\nUsage rate: 2.73/hr\n"
+        if cmd == "new":
+            if self.full: self.full -= 1; return 1, "[colab] Backend returned HTTP 503 while allocating L4."
+            self.made += 1; self.sessions[f"vm-{self.made}"] = "renderfarm"; return 0, "[colab] Session READY."
+        if cmd == "stop":
+            if self.stuck: return 1, "failed"
+            if a[1] == "renderfarm": self.sessions.pop(mine, None); remote.stop()
+            else: self.sessions.pop(a[1], None)
+            return 0, ""
+        if mine not in self.sessions: return 1, "appears to be lost (404/401)"
+        if cmd == "upload":
+            with open(a[2], "rb") as f, open(os.path.join(self.vm, os.path.basename(a[3])), "wb") as g: g.write(f.read())
+            return 0, ""
+        if cmd == "download":
+            with open(os.path.join(self.vm, "batch.tar"), "rb") as f, open(a[3], "wb") as g: g.write(f.read())
+            return 0, ""
+        with open(a[3]) as f: code = f.read()
+        if "makedirs" in code: return 0, ""
+        if "collect(" in code and self.drop: self.drop -= 1; return 1, "RuntimeError: Connection was lost."
+        said = []; exec(code.replace("print(", "said("), {"said": said.append}); return 0, "\n".join(said)
+
+
+class ColabJobs(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); vm = os.path.join(t.name, "vm"); os.mkdir(vm)
+        blender = os.path.join(t.name, "blender")
+        with open(blender, "w") as f: f.write(BLENDER.format(python=sys.executable, root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        os.chmod(blender, 0o755)
+        remote.ROOT, remote.OUT, remote.BLENDER, remote.INSTALL = vm, os.path.join(vm, "out"), blender, "true"
+        sys.modules["remote"] = remote; jobs.RETRY, jobs.CHECK = .3, 0
+        self.w = FakeColab(vm); self.f = Farm(os.path.join(t.name, "data"), self.w); self.addCleanup(self.f.close)
+        self.f.set_prefs({"reserve_units": 5, "idle_minutes": 0})
+        with open(self.f.blend("f1"), "wb") as g: g.write(b"BLENDER")
+        self.f.add_file("f1", "x.blend", 7, {"scene": {"width": 64, "height": 36, "samples": 1, "fps": 24, "frame_start": 1, "frame_end": 20, "camera": True}, "warnings": [], "controls": []})
+
+    def go(self, **s):
+        self.f.add_job({"file_id": "f1", "kind": "full", "settings": {"gpu": "L4", "video": False, **s}}); self.f.start(); return self.f.jobs[-1]
+    def until(self, ok, what="condition", t=20):
+        end = time.time() + t
+        while not ok():
+            if time.time() > end: self.fail(f"timed out: {what} {self.f.gpu} {self.f.jobs}")
+            time.sleep(.01)
+    def off(self): self.until(lambda: self.f.gpu["state"] == "off" and list(self.w.sessions.values()) == ["?"], "GPU off, the other session kept")
+    def count(self, cmd): return sum(c[0] == cmd for c in self.w.calls)
+
+    def test_render_download_and_turn_off(self):
+        self.w.sessions["vm-0"] = "renderfarm"          # a session left by a crash goes first
+        j = self.go(); self.until(lambda: j["status"] == "done"); self.off()
+        self.assertEqual(j["frames_done"], 20); self.assertEqual(self.f.missing(j), []); self.assertEqual(self.w.made, 1)
+        self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
+
+    def test_dropped_connection_goes_on(self):
+        self.w.drop = 3; j = self.go(); self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 1); self.off()
+
+    def test_no_free_gpu_waits_and_tries_again(self):
+        self.w.full = 2; j = self.go(); self.until(lambda: "no L4 free" in j["note"]); self.assertEqual(self.f.gpu["state"], "off")
+        self.until(lambda: j["status"] == "done"); self.assertTrue(self.f.running); self.off()
+
+    def test_lost_session_resumes_on_a_new_one(self):
+        later = self.f._later; self.f._later = lambda j, s, note: later(j, .1, note)
+        j = self.go(); self.until(lambda: j["frames_done"] >= 3); self.w.sessions.pop("vm-1")
+        self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 2); self.off()
+
+    def test_gpu_that_does_not_stop_is_shown_and_never_reused(self):
+        j = self.go(frame_end=1); self.w.stuck = True; self.until(lambda: j["status"] == "done")
+        self.until(lambda: "did not stop" in self.f.gpu["note"]); k = self.go2(); time.sleep(.5)
+        self.assertEqual(k["frames_done"], 0); self.assertEqual(self.w.made, 1)
+        self.w.stuck = False; self.f.set_queue(True); self.until(lambda: k["status"] == "done"); self.assertEqual(self.w.made, 2); self.off()
+    def go2(self): self.f.add_job({"file_id": "f1", "kind": "test", "settings": {"gpu": "L4"}}); return self.f.jobs[-1]
+
+    def test_unit_limit_stops_and_turns_off(self):
+        j = self.go(); self.until(lambda: j["frames_done"] >= 2); self.w.units = 4.0; self.off(); self.assertEqual(j["status"], "queued"); self.assertFalse(self.f.running)
+
+    def test_old_balance_still_counts_down(self):
+        self.f.account["units"] = 6.0; self.f.gpu["type"] = "L4"; self.f.units_at = time.time() - 3600; self.assertEqual(self.f._blocked()[0], "units")
+        self.f.units_at = time.time(); self.assertIsNone(self.f._blocked()[0])
+
+    def test_blender_error_reaches_the_job(self):
+        j = self.go(samples=666); self.until(lambda: j["status"] == "failed"); self.assertIn("out of GPU memory", j["error"]); self.off()
+
+    def test_setup_failure_leaves_nothing_running(self):
+        remote.INSTALL = "echo no disk >&2; exit 1"; j = self.go(); self.until(lambda: "no disk" in j["note"]); self.assertFalse(self.f.running)
+        self.assertEqual(list(self.w.sessions.values()), ["?"]); self.assertEqual(self.f.gpu["state"], "error")
+
+    def test_colab_turns_itself_off_when_the_mac_is_silent(self):
+        self.w.made = 1; self.w.sessions["vm-1"] = "renderfarm"; remote.beat(0)
+        self.until(lambda: "vm-1" not in self.w.sessions, "watcher"); remote.beat(600)
+
+
+if __name__ == "__main__": unittest.main()
