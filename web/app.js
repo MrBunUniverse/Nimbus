@@ -137,7 +137,7 @@ function more(parent, j, items) {
     const at = b.getBoundingClientRect(),
       { clientWidth, clientHeight } = document.documentElement
     const above = at.bottom + 50 + 42 * items.length > clientHeight
-    menu.style.right = clientWidth - at.right + 'px'
+    menu.style.right = Math.min(clientWidth - at.right, clientWidth - 182) + 'px' // 170px wide plus a margin
     menu.style.top = above ? 'auto' : at.bottom + 4 + 'px'
     menu.style.bottom = above ? clientHeight - at.top + 4 + 'px' : 'auto'
   }
@@ -497,6 +497,7 @@ function update(data) {
   rows($('#jobs'), queued)
   $('#history').hidden = !history.length
   rows($('#past'), history)
+  if (opener && !opener.isConnected) menu.hidePopover()
   emphasis()
 }
 const prefs = $('#prefs form')

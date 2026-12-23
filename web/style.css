@@ -837,7 +837,8 @@ video {
   }
 }
 /* When the paused queue is the next step, its button is the only blue one */
-.resume #actions .primary {
+.resume #actions .primary,
+.resume #empty .primary {
   background: var(--fill);
   color: var(--ink);
 }
