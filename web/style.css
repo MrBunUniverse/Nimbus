@@ -842,3 +842,104 @@ video {
   background: var(--fill);
   color: var(--ink);
 }
+.diff {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: var(--blue);
+}
+#changed {
+  width: 300px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px 14px;
+}
+#changed p {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+#changed b {
+  color: var(--ink);
+  font-weight: 500;
+  text-align: right;
+}
+#toast:popover-open {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  top: 82px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92vw;
+  padding: 8px 10px 8px 16px;
+  font-size: 14px;
+}
+#toast button {
+  min-height: 32px;
+  color: var(--blue);
+}
+#steps {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+#steps li {
+  padding: 3px 0;
+}
+#steps li:before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+#steps .past:before {
+  background: #29a45c;
+  box-shadow: none;
+}
+#steps .now {
+  color: var(--ink);
+  font-weight: 500;
+}
+#steps .now:before {
+  background: var(--blue);
+  box-shadow: none;
+}
+#launch p {
+  margin: 6px 0 0;
+}
+#launch #lcost {
+  color: var(--ink);
+  font-size: 16px;
+}
+#lwarn {
+  color: var(--warn);
+}
+#launch label {
+  margin-top: 18px;
+}
+#status.queued:before {
+  background: var(--warn);
+}
+#launch footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 570px) {
+  #launch footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  /* above the buttons of the settings sheet */
+  #toast:popover-open {
+    top: auto;
+    bottom: 130px;
+  }
+}

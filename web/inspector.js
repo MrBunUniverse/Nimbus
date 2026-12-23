@@ -96,7 +96,7 @@ function showTip(help, text) {
   bubble.style.top =
     (at.bottom + 4 + box.height > clientHeight - 8 ? at.top - 4 - box.height : at.bottom + 4) + 'px'
 }
-export function createInspector({ error, gpus, submit, changed }) {
+export function createInspector({ error, gpus, submit, save: store, toast, changed }) {
   const panel = $('#inspector'),
     form = $('#settings'),
     scroll = $('#scroll'),
@@ -109,7 +109,9 @@ export function createInspector({ error, gpus, submit, changed }) {
     only = false,
     tab = read('tab', 'render'),
     started = false,
-    sequence = 0
+    sequence = 0,
+    editing = null, // a waiting job whose settings are open, with the draft to go back to
+    name // of the job these settings came from
   // There is nothing to show until a file is loaded
   function display(open, remember = true) {
     $('#toggle').hidden = !file
@@ -170,6 +172,20 @@ export function createInspector({ error, gpus, submit, changed }) {
       else if (r.value !== value) out.changes[id] = r.value
     }
     return out
+  }
+  // What the next job would be
+  function plan() {
+    const { width, height, samples, fps } = file.scene
+    const value = (id) => rows.get(id).value
+    const h = value('height') || height
+    const rate = value('fps') ?? fps
+    return {
+      width: value('height') ? Math.round((h * width) / height / 2) * 2 : width,
+      height: h,
+      samples: value('samples') ?? samples,
+      fps: rate,
+      frames: Math.max(1, Math.round(((value('frame_end') - value('frame_start') + 1) * rate) / fps)),
+    }
   }
   function reason(c) {
     if (c.animated) return 'Animated in Blender'
@@ -249,20 +265,23 @@ export function createInspector({ error, gpus, submit, changed }) {
     $('#nothing').hidden = visible > 0
     $('#changes').textContent = total + ' change' + (total === 1 ? '' : 's')
     $('#reset').disabled = !total
-    const { width, height, samples, fps } = file.scene
-    const value = (id) => rows.get(id).value
-    const h = value('height') || height
-    const w = value('height') ? Math.round((h * width) / height / 2) * 2 : width
-    $('#next').textContent =
-      'Next job · ' + w + ' × ' + h + ' · ' + (value('samples') ?? samples) + ' samples · ' + (value('fps') ?? fps) + ' fps'
-    $('#full').textContent = value('video') ? 'Render full video' : 'Render all frames'
+    const p = plan()
+    $('#next').textContent = editing
+      ? 'Editing the waiting job “' + editing.name + '”'
+      : 'Next job · ' + p.width + ' × ' + p.height + ' · ' + p.samples + ' samples · ' + p.fps + ' fps'
+    $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
+    $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
   }
   function update(r, value, render = true) {
     r.value = value
     if (render) r.write()
-    save('file:' + file.file_id, settings())
+    keep()
     refresh()
+  }
+  // Edits to a waiting job belong to that job, not to the file's own draft
+  function keep() {
+    if (!editing) save('file:' + file.file_id, settings())
   }
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
@@ -441,7 +460,8 @@ export function createInspector({ error, gpus, submit, changed }) {
     })
     $('#groups').replaceChildren(fragment)
     refresh()
-    save('file:' + file.file_id, settings())
+    keep()
+    $('#offer').hidden = true
     display(open || (wide.matches && read('open', true)), open)
     if (open && wide.matches) window.scrollTo(0, 0)
     scroll.scrollTop = 0
@@ -457,12 +477,68 @@ export function createInspector({ error, gpus, submit, changed }) {
       }
       if (!response.ok) throw Error()
       const data = await response.json()
-      if (token === sequence) load(data, draft, open)
+      if (token !== sequence) return
+      load(data, draft, open)
+      return true
     } catch {
       error('Could not load settings. Check the local server.')
     }
   }
   scroll.onscroll = hideTip
+  const draft = () => file && { file, values: settings(), name }
+  const back = (old) => {
+    name = old.name
+    load(old.file, old.values, false)
+  }
+  const changedRows = () => [...rows.values()].filter((r) => r.value !== r.c.value)
+  function leave() {
+    const old = editing.before
+    editing = null
+    back(old)
+  }
+  // A new file: offer to bring over what was changed in the last one
+  function add(data) {
+    if (editing) leave()
+    const from = file && { name: file.name, list: changedRows().map((r) => ({ ...r.c, now: r.value })) }
+    name = null
+    load(data)
+    if (!from?.list.length) return
+    const n = from.list.length
+    $('#offer span').textContent = 'Use your ' + n + (n === 1 ? ' change' : ' changes') + ' from ' + from.name.replace(/\.blend$/i, '').replaceAll('_', '_\u200b') + '?'
+    $('#offer').hidden = false
+    $('#offer button').onclick = () => {
+      let used = 0
+      for (const old of from.list) {
+        const r = rows.get(old.id),
+          c = r?.c
+        if (!c || c.type !== old.type || c.animated) continue
+        if (c.type === 'enum' && !c.options.some((o) => o.value === old.now)) continue
+        if (old.now < (c.min ?? -Infinity) || old.now > (c.max ?? Infinity)) continue
+        r.value = old.now
+        r.write()
+        used++
+      }
+      $('#offer').hidden = true
+      keep()
+      refresh()
+      toast(used === n ? 'Settings copied.' : used + ' of ' + n + ' copied. The rest do not exist or fit in this file.')
+    }
+  }
+  async function edit(j) {
+    if (editing) leave()
+    const before = draft()
+    const had = changedRows().length
+    const waiting = j.status === 'queued'
+    if (waiting) editing = { id: j.id, name: j.name, before }
+    if (!(await restore(j.file_id, j.settings, true))) {
+      if (waiting) editing = null
+      return refresh()
+    }
+    if (waiting) return
+    name = j.name
+    if (had && JSON.stringify(before.values) !== JSON.stringify(settings()))
+      toast('Your settings were replaced.', () => back(before))
+  }
   search.oninput = () => {
     refresh()
     scroll.scrollTop = Math.min(scroll.scrollTop, $('#filters').offsetTop)
@@ -473,30 +549,49 @@ export function createInspector({ error, gpus, submit, changed }) {
     refresh()
   }
   $('#reset').onclick = () => {
-    for (const r of rows.values()) {
-      r.value = r.c.value
-      r.write()
+    const old = new Map([...rows.values()].map((r) => [r, r.value]))
+    const set = (value) => {
+      for (const r of old.keys()) {
+        r.value = value(r)
+        r.write()
+      }
+      keep()
+      refresh()
     }
-    save('file:' + file.file_id, settings())
-    refresh()
+    set((r) => r.c.value)
+    toast('All settings reset.', () => rows.get('gpu') === [...old.keys()][0] && set((r) => old.get(r)))
   }
   form.onsubmit = async (e) => {
     e.preventDefault()
     if (document.activeElement?.type === 'number') document.activeElement.blur()
+    if (editing && e.submitter?.value === 'full') return leave()
     const values = settings()
     if (values.frame_end < values.frame_start)
       return error('The last frame must be at least the first frame.')
-    const ok = await submit({
-      file_id: file.file_id,
-      name: file.name.replace(/\.blend$/i, ''),
-      kind: e.submitter?.value || 'test',
-      settings: values,
-    })
+    if (editing) {
+      const job = editing
+      if ((await store(job.id, values)) && editing === job) {
+        leave()
+        toast('Saved “' + job.name + '”.')
+      }
+      return
+    }
+    const ok = await submit(
+      {
+        file_id: file.file_id,
+        name: name || file.name.replace(/\.blend$/i, ''),
+        kind: e.submitter?.value || 'test',
+        settings: values,
+      },
+      plan(),
+    )
     if (ok && !wide.matches) display(false)
   }
   return {
-    load,
-    edit: (j) => restore(j.file_id, j.settings, true),
+    add,
+    edit,
+    file: () => file,
+    editing: () => !!editing,
     // True if the sidebar holds the same settings this job used
     matches: (j) =>
       file?.file_id === j.file_id &&

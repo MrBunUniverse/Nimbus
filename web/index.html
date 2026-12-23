@@ -56,8 +56,8 @@
         <div class="stack">
           <svg><use href="#cube" /></svg>
         </div>
-        <h2>Drop a .blend file here</h2>
-        <p>Check five frames before rendering the whole scene.</p>
+        <h2 id="ask"></h2>
+        <p id="askmore"></p>
         <button class="primary pick">Choose file</button>
       </section>
       <section id="feature" hidden>
@@ -68,6 +68,7 @@
           <div class="line"><span id="status"></span><button class="pick add">+ New job</button></div>
           <h2 id="title"></h2>
           <p id="spec"></p>
+          <ol id="steps" hidden></ol>
           <div id="progress">
             <div class="line"><strong id="percent"></strong><div id="left"><span id="eta"></span><span id="ready"></span></div></div>
             <div id="meter" role="progressbar" aria-label="Render progress"><div></div></div>
@@ -110,6 +111,7 @@
       <form id="settings" novalidate>
         <div id="scroll">
           <p id="warnings"></p>
+          <div id="offer" hidden><span></span><button type="button">Use them</button></div>
           <div id="filters">
             <div id="tabs" role="tablist" aria-label="Setting categories"></div>
             <input
@@ -127,7 +129,7 @@
             <span id="changes"></span><button type="button" id="reset">Reset all</button>
           </div>
           <footer>
-            <button class="primary" value="test">Test 5 frames</button
+            <button class="primary" value="test" id="test">Test 5 frames</button
             ><button value="full" id="full">Render full video</button>
           </footer>
         </div>
@@ -135,6 +137,27 @@
     </dialog>
     <div id="menu" popover role="menu"></div>
     <div id="tip" popover="manual"></div>
+    <div id="changed" popover></div>
+    <div id="toast" popover="manual" role="status"><span></span><button type="button">Undo</button></div>
+    <dialog id="launch" aria-labelledby="lt">
+      <form>
+        <h2 id="lt" autofocus tabindex="-1">Render the full video?</h2>
+        <p id="lspec"></p>
+        <p id="lcost"></p>
+        <p id="lwarn"></p>
+        <label>Job name<input name="name" maxlength="80" /></label>
+        <footer>
+          <button type="button" class="close">Go back</button><button value="test" id="ltest">Test 5 frames first</button
+          ><button value="full" id="lfull"></button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="rename" aria-label="Rename job">
+      <form>
+        <label>Job name<input name="name" required maxlength="80" /></label>
+        <footer><button type="button" class="close">Cancel</button><button class="primary">Rename</button></footer>
+      </form>
+    </dialog>
     <dialog id="prefs" aria-labelledby="pt">
       <form>
         <h2 id="pt" autofocus tabindex="-1">Preferences</h2>

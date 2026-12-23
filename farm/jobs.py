@@ -57,6 +57,24 @@ def clean_settings(s, scene, controls=()):
             "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}
 
 
+def differences(s, scene, controls):
+    """[what, before, after] for every setting that differs from the file, for people to read."""
+    best = next(g["id"] for g in GPUS if g["blurb"] == "Recommended")
+    out = [["GPU", best, s["gpu"]]] if s["gpu"] != best else []
+    if s["height"]: out.append(["Resolution", f"{scene['height']}p", f"{s['height']}p"])
+    out += [[label, scene[k], s[k]] for k, label in (("samples", "Samples"), ("fps", "FPS"), ("frame_start", "First frame"), ("frame_end", "Last frame")) if s[k] is not None and s[k] != scene[k]]
+    if not s["video"]: out.append(["Make video", "On", "Off"])
+    def say(d, v):
+        if d["type"] == "bool": return "On" if v else "Off"
+        if d["type"] == "enum": return next((o.get("label", v) for o in d["options"] if o["value"] == v), v)
+        return f"{v} {d['unit']}" if d.get("unit") else v
+    for g in controls:
+        for x in g["sections"]:
+            for d in x["items"]:
+                if d["id"] in s["changes"]: out.append([d["label"] if x["label"] in ("", d["label"]) else f"{x['label']}: {d['label']}", say(d, d["value"]), say(d, s["changes"][d["id"]])])
+    return out
+
+
 def output_total(s, scene):
     """Other fps keeps the video length, so the number of frames changes."""
     return max(1, round((s["frame_end"] - s["frame_start"] + 1) * (s["fps"] or scene["fps"]) / scene["fps"]))
@@ -78,6 +96,8 @@ class Farm:
         self.close_now = False              # Stop GPU was pressed
         self.gpu = {"state": "off", "type": None, "since": None, "note": ""}
         self.idle_since = None
+        self.removed = {}                   # job id -> (place, job), for Undo
+        self.worker.say = self._say
         self.retry_at = 0                   # no new GPU before this time
         self.checked = 0; self.units_at = time.time()
         self.account = {"connected": False, "units": None, "rate": 0, "other_sessions": 0}
@@ -122,7 +142,7 @@ class Farm:
         with self.cv:
             jobs = []
             for j in self.jobs:
-                v = {k: x for k, x in j.items() if k not in ("folder", "last", "output_total", "base_fps", "resumed")}
+                v = {k: x for k, x in j.items() if k not in ("folder", "last", "base_fps", "resumed")}
                 v["output_dir"] = self.out(j)
                 v["latest"] = f"/api/jobs/{j['id']}/frames/{j['last']}.png" if j["last"] else None
                 v["video"] = f"/api/jobs/{j['id']}/video" if j["video"] else None
@@ -157,22 +177,31 @@ class Farm:
             if not f: raise BadRequest("Add the Blender file again.")
             if d.get("kind") not in ("test", "full"): raise BadRequest("Choose a test or the full render.")
             if not f["scene"]["camera"]: raise BadRequest("This scene has no active camera.")
-            s = clean_settings(d.get("settings"), f["scene"], self.file(f["file_id"])["controls"]); total = output_total(s, f["scene"])
-            if total > 99_999: raise BadRequest("That is more than 99,999 frames. Choose a shorter range or lower FPS.")
-            nums = test_frames(total) if d["kind"] == "test" else None
-            name = str(d.get("name") or f["name"].removesuffix(".blend")).strip()[:80] or "Untitled"
-            h = s["height"] or f["scene"]["height"]; jid = secrets.token_hex(4)
+            name = self._name(d.get("name") or f["name"].removesuffix(".blend")); jid = secrets.token_hex(4)
             self.jobs.append({
-                "id": jid, "name": name, "file": f["name"], "file_id": f["file_id"], "kind": d["kind"], "status": "queued", "note": "", "settings": s,
-                "width": round(h * f["scene"]["width"] / f["scene"]["height"] / 2) * 2 if s["height"] else f["scene"]["width"], "height": h,
-                "frames_total": len(nums) if nums else total, "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "seconds": 0, "frame_numbers": nums,
+                "id": jid, "name": name, "file": f["name"], "file_id": f["file_id"], "kind": d["kind"], "status": "queued", "note": "", "wait": False, "step": 0,
+                **self._plan(f, d["kind"], d.get("settings")), "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "seconds": 0,
                 "video": None, "estimate": None, "created": time.time(), "started": None, "finished": None, "error": None, "last": None,
-                "output_total": total, "base_fps": f["scene"]["fps"],
-                "folder": f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'render'}-{d['kind']}-{jid}"})
+                "folder": self._folder(name, d["kind"])})
             self._changed()
+
+    def _name(self, v): return str(v).strip()[:80] or "Untitled"
+    def _folder(self, name, kind): return f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'render'}-{kind}-{secrets.token_hex(4)}"
+
+    def _plan(self, f, kind, settings):
+        """Everything about a job that follows from its settings."""
+        scene, controls = f["scene"], self.file(f["file_id"])["controls"]
+        s = clean_settings(settings, scene, controls); total = output_total(s, scene)
+        if total > 99_999: raise BadRequest("That is more than 99,999 frames. Choose a shorter range or lower FPS.")
+        nums = test_frames(total) if kind == "test" else None; h = s["height"] or scene["height"]
+        return {"settings": s, "diff": differences(s, scene, controls), "width": round(h * scene["width"] / scene["height"] / 2) * 2 if s["height"] else scene["width"], "height": h,
+                "frames_total": len(nums) if nums else total, "frame_numbers": nums, "output_total": total, "base_fps": scene["fps"]}
 
     def act(self, jid, action, d):
         with self.cv:
+            if action == "restore":
+                if jid not in self.removed: raise BadRequest("That job cannot be brought back.")
+                place, j = self.removed.pop(jid); self.jobs.insert(place, j); return self._changed()
             j = self.job(jid); st = j["status"]
             if action == "cancel":
                 if st in ACTIVE: j["note"] = "Stopping"; self._interrupt("cancel")
@@ -184,7 +213,7 @@ class Farm:
                 self.jobs.remove(j); self.jobs.append(j)
             elif action == "full":
                 if j["kind"] != "test" or st != "done": raise BadRequest("Finish the test first.")
-                self.add_job({"file_id": j["file_id"], "name": j["name"], "kind": "full", "settings": j["settings"]})
+                self.add_job({"file_id": j["file_id"], "name": d.get("name") or j["name"], "kind": "full", "settings": j["settings"]})
                 new = self.jobs[-1]
                 if j["estimate"]: new["sec_per_frame"] = j["sec_per_frame"]
             elif action == "move":
@@ -194,7 +223,17 @@ class Farm:
                 if 0 <= b < len(q): self.jobs[q[a]], self.jobs[q[b]] = self.jobs[q[b]], self.jobs[q[a]]
             elif action == "remove":
                 if st in ACTIVE: raise BadRequest("Cancel this job before removing it.")
-                self.jobs.remove(j)
+                self.removed[jid] = (self.jobs.index(j), j); self.jobs.remove(j)
+            elif action == "rename": j["name"] = self._name(d.get("name") or j["name"])
+            elif action == "update":
+                if st != "queued": raise BadRequest("This job has already started, so it cannot be changed.")
+                f = self.files.get(j["file_id"])
+                if not f: raise BadRequest("Add the Blender file again.")
+                new = self._plan(f, j["kind"], d.get("settings")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video")}
+                if look(new["settings"]) != look(j["settings"]):      # never mix frames with different settings in one folder
+                    j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"]))
+                if new["settings"] != j["settings"]: j.update(sec_per_frame=None)
+                j.update(new, note="", wait=False); self.retry_at = 0
             elif action == "reveal":
                 if not os.path.isdir(self.out(j)): raise BadRequest("This job has no files yet.")
                 subprocess.run(["open", self.out(j)], check=False)
@@ -205,6 +244,9 @@ class Farm:
         if not isinstance(running, bool): raise BadRequest("Queue must be on or off.")
         with self.cv:
             self.running = running; self.retry_at = 0
+            if running:
+                for j in self.jobs:
+                    if j["status"] == "queued": j.update(note="", wait=False)
             if running and self.gpu["state"] == "error": self.gpu.update(state="off", note="")
             self._changed()
 
@@ -249,6 +291,12 @@ class Farm:
         try: self.account = self.worker.account(); self.units_at = self.checked
         except Exception: self.account = {**self.account, "connected": False}
 
+    def _say(self, step):
+        """The worker reached a step of getting ready: 0 GPU, 1 Blender, 2 upload, 3 scene."""
+        with self.cv:
+            for j in self.jobs:
+                if j["status"] == "preparing": j["step"] = step
+
     def _later(self, j, seconds, note):
         """Keep the job first in line and try again by itself."""
         self._end(j, "queued"); self.retry_at = time.time() + seconds
@@ -276,7 +324,7 @@ class Farm:
                     self.stop.clear(); self.why = None
                     why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
                     if why: self.running = False; j["note"] = note; self.save(); j = None
-                    else: j.update(status="preparing", note="Starting", error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
+                    else: j.update(status="preparing", note="Starting", wait=False, step=0, error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
             if j:
                 before = j["frames_done"]
                 try: self._run(j)
@@ -328,7 +376,8 @@ class Farm:
                     self._set_gpu("ready"); self._close_gpu()       # it may have started before it failed
                     if self._stopped(j): return
                     if self.gpu["state"] == "off" and not isinstance(e, NoGpu): self._set_gpu("error", said)
-                    return self._later(j, RETRY, said) if isinstance(e, NoGpu) else self._pause(j, said)
+                    if not isinstance(e, NoGpu): return self._pause(j, said)
+                    self._later(j, RETRY, said); j["wait"] = True; return
                 self._set_gpu("ready")
                 if self.stop.is_set(): self._close_gpu()       # setup was cut short: this GPU cannot be used again
             if self._stopped(j): return

@@ -102,7 +102,6 @@ function button(parent, text, action, label) {
   return b
 }
 const menu = $('#menu')
-let opener
 menu.onkeydown = (e) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
   if (!step) return
@@ -110,21 +109,34 @@ menu.onkeydown = (e) => {
   const items = [...menu.children]
   items.at((items.indexOf(document.activeElement) + step) % items.length).focus()
 }
+const bubbles = [menu, $('#changed')]
 let openedAt // a page still settling from a scroll must not close it
-addEventListener('scroll', () => Math.abs(scrollY - openedAt) > 4 && menu.hidePopover())
-addEventListener('resize', () => menu.hidePopover())
+addEventListener('scroll', () => Math.abs(scrollY - openedAt) > 4 && bubbles.forEach((x) => x.hidePopover()))
+addEventListener('resize', () => bubbles.forEach((x) => x.hidePopover()))
+// `b` opens `pop`. The browser opens and closes it, after this click.
+function opens(b, pop, width, rows, fill) {
+  b.popoverTargetElement = pop
+  b.onclick = () => {
+    if (pop.opener !== b) pop.hidePopover()
+    pop.opener = b
+    openedAt = scrollY
+    pop.replaceChildren()
+    fill()
+    const at = b.getBoundingClientRect(),
+      { clientWidth, clientHeight } = document.documentElement
+    const above = at.bottom + 50 + rows > clientHeight && at.top > rows
+    pop.style.right = Math.min(clientWidth - at.right, clientWidth - width - 12) + 'px'
+    pop.style.top = above ? 'auto' : at.bottom + 4 + 'px'
+    pop.style.bottom = above ? clientHeight - at.top + 4 + 'px' : 'auto'
+  }
+}
 // items: [text, action, class]
 function more(parent, j, items) {
   const b = button(parent, '⋯', null, 'More actions for ' + j.name)
   b.title = 'More'
   b.classList.add('more')
   b.setAttribute('aria-haspopup', 'menu')
-  b.popoverTargetElement = menu // the browser opens and closes it after this click
-  b.onclick = () => {
-    if (opener !== b) menu.hidePopover()
-    opener = b
-    openedAt = scrollY
-    menu.replaceChildren()
+  opens(b, menu, 170, 42 * items.length, () => {
     for (const [text, run, name = ''] of items) {
       const item = button(menu, text, () => {
         menu.hidePopover()
@@ -134,13 +146,95 @@ function more(parent, j, items) {
       item.setAttribute('role', 'menuitem')
     }
     menu.firstElementChild.autofocus = true
-    const at = b.getBoundingClientRect(),
-      { clientWidth, clientHeight } = document.documentElement
-    const above = at.bottom + 50 + 42 * items.length > clientHeight
-    menu.style.right = Math.min(clientWidth - at.right, clientWidth - 182) + 'px' // 170px wide plus a margin
-    menu.style.top = above ? 'auto' : at.bottom + 4 + 'px'
-    menu.style.bottom = above ? clientHeight - at.top + 4 + 'px' : 'auto'
+  })
+}
+function changes(parent, j) {
+  if (!j.diff?.length) return
+  const b = button(parent, j.diff.length + (j.diff.length === 1 ? ' change' : ' changes'))
+  b.className = 'diff'
+  opens(b, $('#changed'), 300, 28 * j.diff.length, () => {
+    for (const [what, before, after] of j.diff) {
+      const row = document.createElement('p')
+      const name = document.createElement('span')
+      name.textContent = String(what).replaceAll('_', '_\u200b')
+      const value = document.createElement('b')
+      value.textContent = before + ' → ' + after
+      row.append(name, value)
+      $('#changed').append(row)
+    }
+  })
+}
+let toastTimer
+function toast(text, undo) {
+  const box = $('#toast'),
+    b = box.querySelector('button')
+  ;($('#inspector:modal') || document.body).append(box) // a modal sheet blocks everything outside it
+  box.querySelector('span').textContent = text
+  b.hidden = !undo
+  b.onclick = () => {
+    box.hidePopover()
+    undo()
   }
+  box.hidePopover()
+  box.showPopover()
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => box.hidePopover(), undo ? 12000 : 5000)
+}
+function rename(j) {
+  const input = $('#rename input')
+  input.value = j.name
+  $('#rename form').onsubmit = (e) => {
+    e.preventDefault()
+    post(url(j) + '/rename', { name: input.value }, $('#rename'))
+  }
+  $('#rename').showModal()
+  input.select()
+}
+async function remove(j) {
+  if (await post(url(j) + '/remove')) toast('Removed “' + j.name + '”.', () => post(url(j) + '/restore'))
+}
+// The same picture settings, whatever the frame range
+const look = ({ file_id, settings: s }) =>
+  JSON.stringify([file_id, s.gpu, s.height, s.samples, s.fps, Object.entries(s.changes || {}).sort()])
+// Asks before hours of paid work. `run` gets the job name; resolves to false when nothing was started.
+function launch(plan, run, test) {
+  const { settings: s, frames } = plan
+  const tested = state.jobs.find((j) => j.kind === 'test' && j.status === 'done' && j.sec_per_frame && look(j) === look(plan))
+  const rate = state.gpus.find((g) => g.id === s.gpu)?.rate
+  const seconds = tested && tested.sec_per_frame * frames
+  const units = seconds && rate && (seconds * rate) / 3600
+  const left = state.account.units == null || !units ? null : state.account.units - units
+  put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
+  put('#lspec', [fmt(frames) + ' frames', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
+  put('#lcost', tested ? 'About ' + time(seconds) + (units ? ' and ' + fmt(Math.round(units * 10) / 10) + ' units.' : '.') + (left > 0 ? ' You would have about ' + fmt(Math.round(left)) + ' left.' : '') : '')
+  put(
+    '#lwarn',
+    !tested
+      ? 'These settings are not tested yet, so the time and cost are unknown.'
+      : left != null && left < state.prefs.reserve_units
+        ? 'You do not have enough units. It would stop at your limit of ' + state.prefs.reserve_units + '.'
+        : '',
+  )
+  put('#lfull', tested ? (s.video === false ? 'Render all frames' : 'Render full video') : 'Render anyway')
+  $('#ltest').hidden = !!tested || !test
+  $('#ltest').type = $('#ltest').hidden ? 'button' : 'submit' // Enter must not press a hidden button
+  $('#ltest').className = tested ? '' : 'primary'
+  $('#lfull').className = tested || !test ? 'primary' : ''
+  const box = $('#launch'),
+    form = box.querySelector('form')
+  form.elements.name.value = plan.name
+  return new Promise((done) => {
+    let going = false
+    box.onclose = () => going || done(false)
+    form.onsubmit = async (e) => {
+      e.preventDefault()
+      const kind = e.submitter?.value // Enter uses the first visible button, so never the expensive one untested
+      going = true
+      box.close()
+      done(await (kind === 'test' ? test : run)(form.elements.name.value.trim() || plan.name))
+    }
+    box.showModal()
+  })
 }
 const fullName = (j) => (j.settings.video === false ? 'Render all frames' : 'Render full video')
 function play(j) {
@@ -154,9 +248,23 @@ function actions(parent, j) {
   const act = (name) => () => post(url(j) + '/' + name)
   const hero = parent.id === 'actions'
   if (j.status === 'queued') {
-    button(parent, '↑', () => post(url(j) + '/move', { by: -1 }), 'Move up')
-    button(parent, '↓', () => post(url(j) + '/move', { by: 1 }), 'Move down')
-    button(parent, '×', act('remove'), 'Remove from queue')
+    const items = [
+      ['Rename…', () => rename(j)],
+      ['Remove', () => remove(j), 'failed'],
+    ]
+    const other = j.wait && state.gpus.find((g) => g.id !== j.settings.gpu && g.rate)
+    const swap = other && ['Use ' + other.id + ' instead', () => post(url(j) + '/update', { settings: { ...j.settings, gpu: other.id } })]
+    const edit = ['Edit settings', () => inspector.edit(j)]
+    if (hero) {
+      if (!state.queue_running) button(parent, 'Resume queue', () => post('/api/queue', { running: true })).className = 'primary'
+      if (swap) button(parent, ...swap)
+      button(parent, ...edit)
+    } else {
+      button(parent, '↑', () => post(url(j) + '/move', { by: -1 }), 'Move up')
+      button(parent, '↓', () => post(url(j) + '/move', { by: 1 }), 'Move down')
+      items.unshift(...[edit, swap].filter(Boolean))
+    }
+    more(parent, j, items)
   } else if (!past(j)) {
     button(parent, 'Cancel', () =>
       confirmAction(
@@ -172,7 +280,7 @@ function actions(parent, j) {
       j.status !== 'done'
         ? ['Retry', act('retry')]
         : j.kind === 'test'
-          ? [fullName(j), act('full')]
+          ? [fullName(j), () => launch({ ...j, frames: j.output_total, samples: j.settings.samples }, (name) => post(url(j) + '/full', { name }))]
           : j.video && ['Play video', () => play(j)]
     if (main) button(parent, ...main).classList.toggle('primary', hero)
     if (hero) button(parent, 'Edit settings', () => inspector.edit(j))
@@ -181,6 +289,7 @@ function actions(parent, j) {
       if (main) items.push(['Show in Finder', act('reveal')])
       else button(parent, 'Show in Finder', act('reveal'))
     }
+    items.push(['Rename…', () => rename(j)])
     items.push([
       'Remove…',
       () =>
@@ -197,14 +306,12 @@ function actions(parent, j) {
 }
 function spec(j) {
   const s = j.settings
-  const changes = Object.keys(s.changes || {}).length
   return [
     j.kind === 'test' && '5-frame test',
     s.gpu,
     j.width && j.height ? j.width + ' × ' + j.height : s.height && s.height + 'p',
     s.samples && s.samples + ' samples',
     s.fps && s.fps + ' fps',
-    changes && changes + (changes === 1 ? ' change' : ' changes'),
   ]
     .filter(Boolean)
     .map((value) => value.replaceAll(' ', '\u00a0'))
@@ -245,6 +352,10 @@ const signature = (j) =>
     j.output_dir,
     j.status === 'done' ? j.frame_numbers : null,
     j.kind,
+    j.name,
+    j.settings,
+    j.wait,
+    j.status === 'queued' && state.queue_running,
   ])
 let selected, current, pending
 function preview(src) {
@@ -288,10 +399,27 @@ function filmstrip(parent, j, choose) {
     b.setAttribute('aria-pressed', n === j.frame_numbers.at(-1))
   }
 }
+const STEPS = ['Get a GPU', 'Install Blender', 'Upload the file', 'Load the scene']
+function steps(now) {
+  const list = $('#steps')
+  list.hidden = now == null
+  if (now == null || list.dataset.now === String(now)) return
+  list.dataset.now = now
+  list.replaceChildren(
+    ...STEPS.map((text, i) => {
+      const li = document.createElement('li')
+      li.textContent = text
+      li.className = i < now ? 'past' : i === now ? 'now' : ''
+      if (i === now) li.setAttribute('aria-current', 'step')
+      return li
+    }),
+  )
+}
 function feature(j) {
   const active = ['preparing', 'rendering', 'finishing'].includes(j.status)
   // Very tall pictures keep a wide frame, so the buttons stay on screen
   $('.stage').style.setProperty('--shape', Math.max(4 / 3, j.width / j.height || 16 / 9))
+  const waiting = j.status === 'queued'
   if (current !== signature(j)) {
     const changedJob = !current || JSON.parse(current)[0] !== j.id
     current = signature(j)
@@ -304,6 +432,8 @@ function feature(j) {
     $('#film').replaceChildren()
     $('#actions').replaceChildren()
     actions($('#actions'), j)
+    $('#spec').replaceChildren(spec(j) + (j.diff?.length ? '\u00a0· ' : ''))
+    changes($('#spec'), j)
     if (j.kind === 'test' && j.status === 'done')
       filmstrip($('#film'), j, (n) => {
         selected = frame(j, n)
@@ -312,14 +442,15 @@ function feature(j) {
   }
   put(
     '#waiting',
-    j.latest ? 'Loading frame…' : active ? 'Waiting for the first frame…' : 'No frame available',
+    j.latest ? 'Loading frame…' : active ? 'Waiting for the first frame…' : waiting ? 'Not started yet' : 'No frame available',
   )
   preview(selected || j.latest)
-  put('#status', labels[j.status])
+  put('#status', waiting ? (state.queue_running ? 'Waiting' : 'Paused') : labels[j.status])
   $('#status').className = active ? 'live' : j.status
   put('#title', j.name.replaceAll('_', '_\u200b'))
-  put('#spec', spec(j))
-  $('#progress').hidden = !active
+  const preparing = j.status === 'preparing'
+  $('#progress').hidden = !active || preparing
+  steps(preparing && j.note !== 'Stopping' ? j.step : null)
   const pct = j.frames_total ? (100 * j.frames_done) / j.frames_total : 0
   put('#percent', Math.floor(pct) + '%')
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
@@ -327,14 +458,15 @@ function feature(j) {
   $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
   $('#meter div').style.width = pct + '%'
   const tab =
-    j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : labels[j.status]
+    j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
   put('title', tab + ' · ' + j.name)
   put('#count', fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
   put('#speed', j.sec_per_frame == null ? '' : fmt(j.sec_per_frame) + ' s/frame')
   put(
     '#detail',
     j.error ||
-      (active && j.status !== 'rendering' && j.note) ||
+      ((waiting || j.note === 'Stopping' || j.status === 'finishing') && j.note) ||
+      (preparing && 'This usually takes about 4 minutes.') ||
       [
         fmt(j.units_used) + ' units used',
         finished(j),
@@ -360,7 +492,8 @@ function rows(parent, list) {
       row.querySelector('h3').textContent = j.name.replaceAll('_', '_\u200b')
       row.querySelector('p').textContent = [j.status !== 'done' && labels[j.status], spec(j)]
         .filter(Boolean)
-        .join('\u00a0· ')
+        .join('\u00a0· ') + (j.diff?.length ? '\u00a0· ' : '')
+      changes(row.querySelector('p'), j)
       actions(row.lastElementChild, j)
       if (j.kind === 'test' && j.status === 'done') {
         const strip = document.createElement('div')
@@ -428,14 +561,23 @@ function notes(list) {
 // One blue button at a time: the page's own next step, or Test after a setting changes
 function emphasis() {
   const job = $('#feature').hidden ? null : hero
+  start()
   document.body.classList.toggle(
     'settled',
-    $('#pause').className === 'primary' ||
-      (!!job && !!$('#actions .primary') && inspector.matches(job)),
+    !inspector.editing() &&
+      ($('#pause').className === 'primary' ||
+        (!!job && !!$('#actions .primary') && (job.status === 'queued' || inspector.matches(job)))),
   )
   document.body.classList.toggle('resume', $('#pause').className === 'primary')
 }
 let hero
+// What the page says before there is a job
+function start() {
+  const file = inspector.file()
+  put('#ask', file ? file.name.replaceAll('_', '_\u200b') + ' is ready' : 'Drop a .blend file here')
+  put('#askmore', file ? 'Check the settings, then test 5 frames. The test shows the look, the time and the cost.' : 'Check five frames before rendering the whole scene.')
+  put('#empty .pick', file ? 'Choose another file' : 'Choose file')
+}
 function update(data) {
   state = data
   const { account: a, gpu: g, jobs, prefs } = data
@@ -458,7 +600,8 @@ function update(data) {
   const history = jobs
     .filter(past)
     .sort((x, y) => y.finished - x.finished)
-  hero = active || history.shift()
+  const next = !active && queued[0]?.note ? queued[0] : null // waiting for a GPU or paused: say so at the top
+  hero = active || next || history.shift()
   notes([
     trouble && ['bad', trouble],
     !a.connected && ['warn', 'Colab account disconnected.'],
@@ -480,24 +623,28 @@ function update(data) {
     put('title', 'Render Farm')
   }
   $('#queue').hidden = !jobs.length && data.queue_running
-  put('#total', queued.length)
+  const others = queued.filter((j) => j !== next)
+  put('#total', others.length)
   put('#pause', data.queue_running ? 'Pause queue' : 'Resume queue')
+  $('#pause').hidden = !!next && !data.queue_running // the job at the top has this button
   const enough = a.units == null || a.units > prefs.reserve_units
-  $('#pause').className = !data.queue_running && queued.length && enough ? 'primary' : ''
+  $('#pause').className = !data.queue_running && queued.length && enough && !next ? 'primary' : ''
   put(
     '#hint',
     !data.queue_running
       ? active
         ? 'The queue will pause after this job.'
         : 'Queue paused.'
-      : queued.length
+      : others.length
         ? ''
-        : 'No jobs waiting. Drop a .blend file to add one.',
+        : next
+          ? 'No other jobs waiting.'
+          : 'No jobs waiting. Drop a .blend file to add one.',
   )
-  rows($('#jobs'), queued)
+  rows($('#jobs'), others)
   $('#history').hidden = !history.length
   rows($('#past'), history)
-  if (opener && !opener.isConnected) menu.hidePopover()
+  for (const x of bubbles) if (x.opener && !x.opener.isConnected) x.hidePopover()
   emphasis()
 }
 const prefs = $('#prefs form')
@@ -520,7 +667,16 @@ prefs.onsubmit = (e) => {
 const inspector = createInspector({
   error,
   gpus: () => state.gpus,
-  submit: (body) => post('/api/jobs', body),
+  submit: (body, plan) =>
+    body.kind === 'full'
+      ? launch(
+          { ...body, ...plan },
+          (name) => post('/api/jobs', { ...body, name }),
+          (name) => post('/api/jobs', { ...body, name, kind: 'test' }),
+        )
+      : post('/api/jobs', body),
+  save: (id, settings) => post('/api/jobs/' + id + '/update', { settings }),
+  toast,
   changed: emphasis,
 })
 function upload(file) {
@@ -546,7 +702,7 @@ function upload(file) {
   xhr.onload = () => {
     dialog.close()
     if (xhr.status >= 400 || !xhr.response) error(xhr.response?.error || 'Could not read this file.')
-    else inspector.load(xhr.response)
+    else inspector.add(xhr.response)
   }
   xhr.onerror = () => {
     dialog.close()

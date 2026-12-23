@@ -85,7 +85,7 @@ class ColabJobs(unittest.TestCase):
         self.w.drop = 3; j = self.go(); self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 1); self.off()
 
     def test_no_free_gpu_waits_and_tries_again(self):
-        self.w.full = 2; j = self.go(); self.until(lambda: "no L4 free" in j["note"]); self.assertEqual(self.f.gpu["state"], "off")
+        self.w.full = 2; j = self.go(); self.until(lambda: "no L4 free" in j["note"] and j["wait"]); self.assertEqual(self.f.gpu["state"], "off")
         self.until(lambda: j["status"] == "done"); self.assertTrue(self.f.running); self.off()
 
     def test_lost_session_resumes_on_a_new_one(self):

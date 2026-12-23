@@ -20,6 +20,8 @@ class Colab:
         self.endpoint = None        # Colab's own id for our session
         self.is_open, self.beaten, self.uploaded = False, 0, set()
 
+    def say(self, step): pass           # the farm listens here
+
     # ---------- the command line ----------
     def _run(self, *a, timeout=90, stop=None):
         """Exit code and output. `stop` ends the command early; never pass it for `new`, which must not be cut in half."""
@@ -90,7 +92,7 @@ class Colab:
         self.is_open, self.uploaded = True, set()
         self.endpoint = next(iter(self._ours(self._sessions())), None)
         if stop.is_set(): return
-        self._exec("import os; os.makedirs('/content/farm', exist_ok=True)")
+        self.say(1); self._exec("import os; os.makedirs('/content/farm', exist_ok=True)")
         for f in ("remote.py", "blender_job.py", "controls.py"): self._upload(os.path.join(HERE, f), "farm/" + f, stop)
         self._call("beat(600)")                     # from here on Colab can turn itself off
         if stop.is_set(): return
@@ -119,8 +121,9 @@ class Colab:
                 return
             try:
                 if name not in self.uploaded:
-                    self._call("beat(3600)"); self._upload(blend, "farm/" + name, stop); self.uploaded.add(name)
+                    self.say(2); self._call("beat(3600)"); self._upload(blend, "farm/" + name, stop); self.uploaded.add(name)
                 if not started:
+                    self.say(3)
                     spec = {"blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
                     self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
                 got = self._call(f"collect({saved!r})", idle=40, stop=stop)     # the command can hang on a dropped connection

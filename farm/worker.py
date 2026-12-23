@@ -31,19 +31,22 @@ class Simulator:
         self.start_seconds = 3.0 if start_seconds is None else start_seconds
         self.units, self.rate, self.t = 781.8, 0.0, time.time()
 
+    def say(self, step): pass            # the farm listens here
+
     def account(self):
         now = time.time(); self.units -= self.rate * (now - self.t) / 3600; self.t = now
         return {"connected": True, "units": round(self.units, 2), "rate": self.rate, "other_sessions": 0}
 
     def open(self, gpu, rate, stop):
         self.account(); self.rate = rate or 0.0
-        stop.wait(self.start_seconds)
+        stop.wait(self.start_seconds / 2); self.say(1); stop.wait(self.start_seconds / 2)
 
     def close(self):
         self.account(); self.rate = 0.0
 
     def render(self, job, blend, todo, out, stop):
         """Yield each frame number once its complete PNG is in `out`. May yield None while waiting."""
+        self.say(3)
         for n in todo:
             if stop.wait(self.frame_seconds): return
             part = os.path.join(out, f"{n:05d}.part")

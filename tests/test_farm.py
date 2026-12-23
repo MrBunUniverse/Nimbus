@@ -52,6 +52,18 @@ class Queue(Base):
         worked = j["seconds"]; self.assertGreater(worked, 0); time.sleep(1); self.f.set_queue(True); self.done(j)
         self.assertGreater(j["seconds"], worked); self.assertLess(j["seconds"], j["finished"] - j["started"] - .9)    # the wait is not counted
 
+    def test_waiting_job_can_be_changed(self):
+        self.f.set_queue(False); j = self.add(); f = self.f.out(j); act = lambda a, **d: self.f.act(j["id"], a, d)
+        self.assertEqual([d[0] for d in j["diff"]], ["Resolution", "Samples"])
+        act("update", settings={**SET, "gpu": "T4"}); self.assertEqual(self.f.out(j), f); self.assertIn(["GPU", "L4", "T4"], j["diff"])
+        act("update", settings={**SET, "samples": 9, "frame_end": 6, "changes": {"view/look": "High"}}); self.assertNotEqual(self.f.out(j), f); self.assertEqual((j["frames_total"], j["settings"]["samples"]), (6, 9))
+        self.assertIn(["S: view/look", "None", "High"], j["diff"]); act("rename", name=" Night "); self.assertEqual(j["name"], "Night")
+        with self.assertRaises(BadRequest): act("update", settings={"gpu": "X"})
+        k = self.add(); act("remove"); self.assertEqual(self.f.jobs, [k]); act("restore"); self.assertEqual(self.f.jobs, [j, k])
+        with self.assertRaises(BadRequest): act("restore")
+        self.f.set_queue(True); self.done(k)
+        with self.assertRaises(BadRequest): act("update", settings=SET)
+
     def test_cancel_then_stop_gpu_still_turns_off(self):
         j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.f.act(j["id"], "cancel", {}); self.f.stop_gpu()
         self.until(lambda: self.f.gpu["state"] == "off"); self.assertEqual(j["status"], "cancelled")

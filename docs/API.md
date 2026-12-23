@@ -35,6 +35,8 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
 ```
 `kind`: `test` (5 frames spread over the range) or `full`. A finished test has `estimate: {"seconds": 9500, "units": 7.2}` for the full job, else `estimate` is null.
 `seconds` is the time spent working on the job so far, updated when it stops or finishes. Waiting in the queue is not counted.
+`diff` lists the settings that differ from the file as `[what, before, after]`. `output_total` is the length of the full render.
+`wait` is true while Colab has no free GPU. `step` while `preparing`: 0 getting a GPU, 1 installing Blender, 2 uploading, 3 loading the scene.
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
 null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).
@@ -47,9 +49,12 @@ null in height/samples/fps = as saved in the .blend. `changes` holds only the co
 | `POST /api/jobs` | `{file_id, name, kind, settings}` |
 | `POST /api/jobs/{id}/cancel` | stops it, finished frames are kept |
 | `POST /api/jobs/{id}/retry` | failed/cancelled job continues with only the missing frames |
-| `POST /api/jobs/{id}/full` | turns a finished test into a full job with the same settings |
+| `POST /api/jobs/{id}/full` | turns a finished test into a full job with the same settings, optional `{"name"}` |
 | `POST /api/jobs/{id}/move` | `{"by": -1}` or `{"by": 1}`, queued jobs only |
 | `POST /api/jobs/{id}/remove` | off the list, files on disk are kept |
+| `POST /api/jobs/{id}/restore` | puts a removed job back in its place, until the app closes |
+| `POST /api/jobs/{id}/rename` | `{"name": "Night version"}` |
+| `POST /api/jobs/{id}/update` | `{"settings": {...}}`, queued jobs only. Finished frames are kept only when just the GPU or `video` changed |
 | `POST /api/jobs/{id}/reveal` | shows the output folder in Finder |
 | `POST /api/queue` | `{"running": false}` pauses after the current job |
 | `POST /api/gpu/stop` | stops the GPU now, active job goes back to queued |
