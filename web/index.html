@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Render Farm</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="cube" viewBox="0 0 24 24">
+        <path d="M12 2 22 7.5v10L12 23 2 17.5v-10ZM2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="bar">
+        <h1>
+          <svg><use href="#cube" /></svg>Render Farm
+        </h1>
+        <span id="mode" hidden>Simulated</span>
+        <div id="account">
+          <span id="gpu">Connecting…</span><button id="stop" hidden>Stop GPU</button
+          ><span id="balance"></span>
+        </div>
+        <button id="preferences" aria-label="Preferences" title="Preferences">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
+            <circle cx="9.5" cy="7" r="2.5" />
+            <circle cx="14.5" cy="17" r="2.5" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <div id="offline" role="alert" hidden>
+        Local server disconnected. Showing the last update. Reconnecting…
+      </div>
+      <div id="notes" role="status"></div>
+      <section id="empty" hidden>
+        <div class="stack">
+          <svg><use href="#cube" /></svg>
+        </div>
+        <h2>Drop a .blend file here</h2>
+        <p>Check five frames before rendering the whole scene.</p>
+        <button class="primary pick">Choose file</button>
+      </section>
+      <section id="feature" hidden>
+        <div class="stage">
+          <span id="waiting"></span><img id="picture" hidden alt="Rendered frame" />
+        </div>
+        <div class="info">
+          <div class="line"><span id="status"></span><button class="pick add">+ New job</button></div>
+          <h2 id="title"></h2>
+          <p id="spec"></p>
+          <div id="progress">
+            <div class="line"><strong id="percent"></strong><span id="eta"></span></div>
+            <progress max="100" aria-label="Render progress"></progress>
+            <div class="line"><span id="count"></span><span id="speed"></span></div>
+          </div>
+          <p id="detail"></p>
+          <div id="film"></div>
+          <div id="estimate"></div>
+          <div id="actions"></div>
+        </div>
+      </section>
+      <section id="queue" hidden>
+        <div class="line">
+          <h2>Queue <span id="total"></span></h2>
+          <button id="pause"></button>
+        </div>
+        <p id="hint"></p>
+        <div id="jobs"></div>
+      </section>
+      <section id="history" hidden>
+        <h2>History</h2>
+        <div id="past"></div>
+      </section>
+    </main>
+    <input id="file" type="file" accept=".blend" hidden />
+    <div id="drop" hidden>Drop your .blend file</div>
+    <dialog id="upload" aria-labelledby="phase">
+      <h2 id="phase">Uploading…</h2>
+      <p id="filename"></p>
+      <progress max="100" aria-label="Upload progress"></progress><button id="abort">Cancel</button>
+    </dialog>
+    <dialog id="new" aria-labelledby="sceneName">
+      <form id="settings">
+        <div class="line">
+          <h2 id="sceneName"></h2>
+          <button type="button" class="close" aria-label="Close">×</button>
+        </div>
+        <p id="scene"></p>
+        <p id="warnings"></p>
+        <div class="grid">
+          <label>GPU<select name="gpu" required></select></label>
+          <label
+            >Resolution<select name="height">
+              <option value="">As saved</option>
+              <option value="720">720p</option>
+              <option value="1080">1080p</option>
+              <option value="1440">1440p</option>
+              <option value="2160">2160p</option>
+            </select></label
+          >
+          <label>Samples<input name="samples" type="number" min="1" /></label>
+          <label>FPS<input name="fps" type="number" min="1" step="any" /></label>
+        </div>
+        <p>Higher FPS adds frames and keeps the same video length.</p>
+        <div class="grid">
+          <label>First frame<input name="frame_start" type="number" required /></label>
+          <label>Last frame<input name="frame_end" type="number" required /></label>
+        </div>
+        <details>
+          <summary>Advanced</summary>
+          <p>Light bounces</p>
+          <div class="grid" id="bounces"></div>
+        </details>
+        <label class="line"
+          >Make video<input type="checkbox" name="video" role="switch" checked
+        /></label>
+        <footer>
+          <button value="full">Render all</button
+          ><button class="primary" value="test">Test 5 frames</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="prefs" aria-labelledby="pt">
+      <form>
+        <h2 id="pt">Preferences</h2>
+        <label
+          >Stop when units reach<input name="reserve_units" required min="0" step="any" type="number"
+        /></label>
+        <label
+          >Minutes idle before GPU turns off<input name="idle_minutes" required min="0" type="number"
+        /></label>
+        <footer>
+          <button type="button" class="close">Cancel</button><button class="primary">Save</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="question">
+      <h2 id="question"></h2>
+      <p id="reason"></p>
+      <footer><button class="close">Go back</button><button id="yes"></button></footer>
+    </dialog>
+    <dialog id="still" aria-label="Test frame">
+      <img alt="Test frame" />
+      <footer><button class="close">Close</button></footer>
+    </dialog>
+    <dialog id="player" aria-label="Render video">
+      <video controls playsinline></video>
+      <footer><button class="close">Close</button></footer>
+    </dialog>
+    <dialog id="error" aria-label="Error">
+      <p role="alert"></p>
+      <button class="close">OK</button>
+    </dialog>
+  </body>
+</html>
