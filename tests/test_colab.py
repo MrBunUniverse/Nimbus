@@ -78,6 +78,7 @@ class ColabJobs(unittest.TestCase):
         self.w.sessions["vm-0"] = "renderfarm"          # a session left by a crash goes first
         j = self.go(); self.until(lambda: j["status"] == "done"); self.off()
         self.assertEqual(j["frames_done"], 20); self.assertEqual(self.f.missing(j), []); self.assertEqual(self.w.made, 1)
+        self.assertAlmostEqual(j["sec_per_frame"], .055, delta=.03)       # the fake Blender needs .05 s, however frames arrive
         self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
 
     def test_dropped_connection_goes_on(self):

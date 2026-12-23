@@ -136,10 +136,11 @@ class Colab:
             try:
                 with tarfile.open(path) as t:
                     for n in frames:
-                        data = t.extractfile(f"{n:05d}.png").read()
+                        info = t.getmember(f"{n:05d}.png"); data = t.extractfile(info).read()
                         if n not in left or not (data.startswith(PNG[0]) and data.endswith(PNG[1])): continue
                         part = os.path.join(tmp, "part")
                         with open(part, "wb") as f: f.write(data)
+                        os.utime(part, (info.mtime, info.mtime))
                         os.replace(part, os.path.join(out, f"{n:05d}.png")); good.append(n)
             except (tarfile.TarError, KeyError, EOFError) as e: raise WorkerError(f"A download from Colab was damaged: {e}")
         if not good: raise WorkerError("A download from Colab had no whole frames.")

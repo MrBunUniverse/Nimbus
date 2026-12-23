@@ -228,7 +228,7 @@ class Farm:
     def _close_gpu(self):
         if self.gpu["state"] in ("off", "error"): return
         self._set_gpu("stopping")
-        try: self.worker.close(); self._set_gpu("off", type=None, since=None)
+        try: self.worker.close(); self._set_gpu("off", type=None, since=None); self.checked = 0
         except Exception as e:              # money may still be running: say so and keep trying
             self._set_gpu("ready", f"The GPU did not stop: {e} Check Manage sessions in Colab.")
             self.idle_since = time.time() - self.prefs["idle_minutes"] * 60 + 15
@@ -327,9 +327,9 @@ class Farm:
             t = tick = time.time(); times = []; first = True
             for n in self.worker.render(j, self.blend(j["file_id"]), todo, self.out(j), self.stop):
                 if n is None: self._watch_limits(); continue
-                now = time.time()
-                if not first: times = (times + [now - t])[-30:]   # the first frame also loads the scene
-                first = False; t = now
+                now = time.time(); made = os.path.getmtime(self.frame(j, n))      # frames can arrive together, so use when each was rendered
+                if not first: times = (times + [max(0, made - t)])[-30:]   # the first frame also loads the scene
+                first = False; t = made
                 with self.cv:
                     if times: j["sec_per_frame"] = round(sum(times) / len(times), 2)
                     j["units_used"] += (RATE[want] or 0) * (now - tick) / 3600; tick = now
