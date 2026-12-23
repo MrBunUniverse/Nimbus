@@ -335,8 +335,8 @@ dialog {
   position: relative;
   display: grid;
   place-items: center;
-  background: #101012;
-  color: #ccc;
+  background: var(--fill);
+  color: var(--muted);
   min-height: 100%;
 }
 .stage:before {
@@ -563,16 +563,6 @@ label:has(select)::after {
 input::placeholder {
   color: var(--muted);
   opacity: 1;
-}
-@media (min-width: 520px) {
-  #bounces {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-details {
-  margin: 20px 0;
-  border-block: 1px solid var(--line);
-  padding: 15px 0;
 }
 input[role='switch'] {
   appearance: none;

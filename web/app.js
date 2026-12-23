@@ -1,3 +1,4 @@
+import { createInspector } from './inspector.js'
 const $ = (selector) => document.querySelector(selector)
 const put = (selector, value) => {
   const node = $(selector)
@@ -60,6 +61,7 @@ async function post(path, body = {}, sheet) {
     })
     sheet?.close()
     update(data)
+    return true
   } catch (e) {
     error(e.message)
   } finally {
@@ -124,6 +126,7 @@ function actions(parent, j) {
           .play()
           .catch(() => {})
       }).classList.toggle('primary', j.kind === 'full' && j.status === 'done' && parent.id === 'actions')
+    button(parent, 'Edit settings', () => inspector.edit(j))
     if (j.output_dir) button(parent, 'Show in Finder', act('reveal'))
     button(parent, 'Remove', () =>
       confirmAction(
@@ -329,6 +332,7 @@ function update(data) {
   put('#balance', fmt(a.units) + ' units left' + (a.rate > 0 ? ' · ' + fmt(a.rate) + '/h' : ''))
   const active = jobs.find((j) => ['preparing', 'rendering', 'finishing'].includes(j.status))
   const queued = jobs.filter((j) => j.status === 'queued')
+  inspector.sync(!!active || queued.length > 0)
   const past = jobs
     .filter((j) => ['done', 'failed', 'cancelled'].includes(j.status))
     .sort((x, y) => y.finished - x.finished)
@@ -393,87 +397,13 @@ prefs.onsubmit = (e) => {
     $('#prefs'),
   )
 }
-const form = $('#settings')
-$('#sceneName').onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.repeat) {
-    e.preventDefault()
-    form.requestSubmit(form.querySelector('[value="test"]'))
-  }
-}
-const fields = form.elements
-const bounceKeys = ['total', 'diffuse', 'glossy', 'transmission', 'transparent']
-for (const key of bounceKeys) {
-  const label = document.createElement('label')
-  label.textContent = key[0].toUpperCase() + key.slice(1)
-  const input = document.createElement('input')
-  input.type = 'number'
-  input.min = 0
-  input.name = key
-  label.append(input)
-  $('#bounces').append(label)
-}
-function configure(file) {
-  const s = file.scene
-  form.reset()
-  $('details').open = false
-  put('#sceneName', file.name.replaceAll('_', '_\u200b'))
-  put(
-    '#scene',
-    [
-      s.width + ' × ' + s.height,
-      s.samples + ' samples',
-      s.fps + ' fps',
-      'Frames ' + s.frame_start + '–' + s.frame_end,
-    ]
-      .map((value) => value.replaceAll(' ', '\u00a0'))
-      .join('\u00a0· '),
-  )
-  put('#warnings', [...file.warnings, !s.camera && 'No scene camera found.'].filter(Boolean).join('\n'))
-  fields.gpu.replaceChildren()
-  for (const gpu of state.gpus) {
-    const option = new Option(
-      gpu.id + ' · ' + (gpu.rate == null ? 'Unknown rate' : gpu.rate + ' units/h'),
-      gpu.id,
-    )
-    option.title = gpu.blurb
-    fields.gpu.add(option)
-    if (gpu.blurb === 'Recommended') option.selected = true
-  }
-  fields.height.options[0].textContent = 'As saved (' + s.height + 'p)'
-  for (const key of ['samples', 'fps']) fields[key].placeholder = s[key]
-  for (const key of bounceKeys) fields[key].placeholder = s.bounces?.[key] ?? 'As saved'
-  fields.frame_start.value = s.frame_start
-  fields.frame_end.value = s.frame_end
-  fields.frame_end.min = s.frame_start
-  fields.frame_start.oninput = () => (fields.frame_end.min = fields.frame_start.value)
-  form.onsubmit = (e) => {
-    e.preventDefault()
-    const num = (key) => (fields[key].value === '' ? null : Number(fields[key].value))
-    const settings = {
-      gpu: fields.gpu.value,
-      height: num('height'),
-      samples: num('samples'),
-      fps: num('fps'),
-      frame_start: num('frame_start'),
-      frame_end: num('frame_end'),
-      video: fields.video.checked,
-      bounces: Object.fromEntries(bounceKeys.map((k) => [k, num(k)])),
-    }
-    post(
-      '/api/jobs',
-      {
-        file_id: file.file_id,
-        name: file.name.replace(/\.blend$/i, ''),
-        kind: e.submitter?.value || 'test',
-        settings,
-      },
-      $('#new'),
-    )
-  }
-  $('#new').showModal()
-}
+const inspector = createInspector({
+  error,
+  gpus: () => state.gpus,
+  submit: (body) => post('/api/jobs', body),
+})
 function upload(file) {
-  if (!file || $('dialog[open]')) return
+  if (!file || $('dialog[open]:not(#inspector)')) return
   if (!state) return error('Waiting for the local server.')
   if (!/\.blend$/i.test(file.name)) return error('Choose a .blend file.')
   const dialog = $('#upload')
@@ -495,7 +425,7 @@ function upload(file) {
   xhr.onload = () => {
     dialog.close()
     if (xhr.status >= 400 || !xhr.response) error(xhr.response?.error || 'Could not read this file.')
-    else configure(xhr.response)
+    else inspector.load(xhr.response)
   }
   xhr.onerror = () => {
     dialog.close()
@@ -515,7 +445,8 @@ $('#file').onchange = (e) => {
 }
 window.ondragover = (e) => {
   e.preventDefault()
-  if (!$('dialog[open]') && e.dataTransfer.types.includes('Files')) $('#drop').hidden = false
+  if (!$('dialog[open]:not(#inspector)') && e.dataTransfer.types.includes('Files'))
+    $('#drop').hidden = false
 }
 window.ondragleave = (e) => {
   if (!e.relatedTarget) $('#drop').hidden = true

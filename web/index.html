@@ -7,6 +7,7 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
+    <link rel="stylesheet" href="inspector.css" />
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
@@ -29,6 +30,17 @@
             <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
             <circle cx="9.5" cy="7" r="2.5" />
             <circle cx="14.5" cy="17" r="2.5" />
+          </svg>
+        </button>
+        <button
+          id="toggle"
+          aria-label="Render settings"
+          title="Render settings"
+          aria-controls="inspector"
+        >
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="4" width="20" height="16" rx="3" />
+            <path d="M15 4v16" />
           </svg>
         </button>
       </div>
@@ -85,45 +97,44 @@
       <p id="filename"></p>
       <progress max="100" aria-label="Upload progress"></progress><button id="abort">Cancel</button>
     </dialog>
-    <dialog id="new" aria-labelledby="sceneName">
-      <form id="settings">
-        <div class="line">
-          <h2 id="sceneName" autofocus tabindex="-1"></h2>
-          <button type="button" class="close" aria-label="Close">×</button>
+    <dialog id="inspector" aria-label="Render settings">
+      <div class="line rail">
+        <h2 tabindex="-1" autofocus>Render settings</h2>
+        <button type="button" aria-label="Close settings" id="fold">×</button>
+      </div>
+      <div id="blank">
+        <svg><use href="#cube" /></svg>
+        <p>Drop a .blend file to see its settings.</p>
+        <button class="pick">Choose file</button>
+      </div>
+      <form id="settings" hidden novalidate>
+        <div id="scroll">
+          <div class="facts">
+            <h3 id="sceneName"></h3>
+            <p id="scene"></p>
+            <p id="warnings"></p>
+            <p id="next">Changes apply only to new jobs.</p>
+          </div>
+          <div id="filters">
+            <input
+              id="search"
+              type="search"
+              aria-label="Search settings"
+              placeholder="Search settings"
+            /><button type="button" id="only" aria-pressed="false">Changed only</button>
+          </div>
+          <div id="groups"></div>
+          <p id="nothing" hidden>No matching settings.</p>
         </div>
-        <p id="scene"></p>
-        <p id="warnings"></p>
-        <div class="grid">
-          <label>GPU<select name="gpu" required></select></label>
-          <label
-            >Resolution<select name="height">
-              <option value="">As saved</option>
-              <option value="720">720p</option>
-              <option value="1080">1080p</option>
-              <option value="1440">1440p</option>
-              <option value="2160">2160p</option>
-            </select></label
-          >
-          <label>Samples<input name="samples" type="number" min="1" /></label>
-          <label>FPS<input name="fps" type="number" min="1" step="1" /></label>
+        <div class="foot">
+          <div class="line">
+            <span id="changes"></span><button type="button" id="reset">Reset all</button>
+          </div>
+          <footer>
+            <button class="primary" value="test">Test 5 frames</button
+            ><button value="full">Render all</button>
+          </footer>
         </div>
-        <p>Higher FPS adds frames and keeps the same video length.</p>
-        <div class="grid">
-          <label>First frame<input name="frame_start" type="number" required /></label>
-          <label>Last frame<input name="frame_end" type="number" required /></label>
-        </div>
-        <details>
-          <summary>Advanced</summary>
-          <p>Light bounces</p>
-          <div class="grid" id="bounces"></div>
-        </details>
-        <label class="line"
-          >Make video<input type="checkbox" name="video" role="switch" checked
-        /></label>
-        <footer>
-          <button class="primary" value="test">Test 5 frames</button>
-          <button value="full">Render all</button>
-        </footer>
       </form>
     </dialog>
     <dialog id="prefs" aria-labelledby="pt">

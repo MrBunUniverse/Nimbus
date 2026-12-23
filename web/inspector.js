@@ -1,0 +1,429 @@
+const $ = (s) => document.querySelector(s)
+const make = (tag, parent, cls = '', text = '') => {
+  const el = document.createElement(tag)
+  el.className = cls
+  el.textContent = text
+  parent.append(el)
+  return el
+}
+function action(parent, cls, text, label) {
+  const b = make('button', parent, cls, text)
+  b.type = 'button'
+  b.setAttribute('aria-label', label)
+  return b
+}
+function read(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem('farm:' + key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function save(key, value) {
+  try {
+    localStorage.setItem('farm:' + key, JSON.stringify(value))
+  } catch {
+    $('#warnings').textContent = 'Could not save settings in this browser.'
+  }
+}
+function basic(scene, gpus) {
+  const gpu = gpus.find((g) => g.blurb === 'Recommended') || gpus[0]
+  return {
+    id: 'basic',
+    label: 'Basics',
+    sections: [
+      {
+        items: [
+          {
+            id: 'gpu',
+            label: 'GPU',
+            type: 'enum',
+            value: gpu?.id,
+            options: gpus.map((g) => ({
+              value: g.id,
+              label: g.id + ' · ' + (g.rate == null ? 'Unknown rate' : g.rate + ' units/h'),
+              help: g.blurb,
+            })),
+          },
+          {
+            id: 'height',
+            label: 'Resolution',
+            type: 'enum',
+            value: null,
+            options: [
+              { value: null, label: 'As saved (' + scene.height + 'p)' },
+              ...[720, 1080, 1440, 2160].map((value) => ({ value, label: value + 'p' })),
+            ],
+          },
+          { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
+          {
+            id: 'fps',
+            label: 'FPS',
+            type: 'int',
+            min: 1,
+            value: scene.fps,
+            help: 'Higher FPS adds frames and keeps the same video length.',
+          },
+          { id: 'frame_start', label: 'First frame', type: 'int', value: scene.frame_start },
+          { id: 'frame_end', label: 'Last frame', type: 'int', value: scene.frame_end },
+          { id: 'video', label: 'Make video', type: 'bool', value: true },
+        ],
+      },
+    ],
+  }
+}
+function numberValue(c, input) {
+  if (!Number.isFinite(input.valueAsNumber)) return c.value
+  const n = Number(input.valueAsNumber.toFixed(c.type === 'int' ? 0 : (c.digits ?? 3)))
+  return Math.max(c.min ?? -Infinity, Math.min(c.max ?? Infinity, n))
+}
+export function createInspector({ error, gpus, submit }) {
+  const panel = $('#inspector'),
+    form = $('#settings'),
+    scroll = $('#scroll'),
+    search = $('#search')
+  const wide = matchMedia('(min-width:1100px)')
+  const expanded = new Map(read('expanded', [['light-paths', true]]))
+  const rows = new Map()
+  let groups = [],
+    file,
+    only = false,
+    started = false,
+    sequence = 0
+  function display(open, remember = true) {
+    if (remember && wide.matches) save('open', open)
+    if (!open) panel.close()
+    else if (!panel.open) {
+      if (wide.matches) panel.show()
+      else panel.showModal()
+    }
+    $('#toggle').setAttribute('aria-expanded', open)
+    document.body.classList.toggle('inspecting', open)
+  }
+  $('#toggle').onclick = () => display(!panel.open)
+  $('#fold').onclick = () => display(false)
+  panel.oncancel = (e) => {
+    e.preventDefault()
+    display(false)
+  }
+  wide.onchange = () => {
+    panel.close()
+    display(wide.matches && read('open', true), false)
+  }
+  display(wide.matches && read('open', true), false)
+
+  function settings() {
+    const out = { changes: Object.create(null) }
+    for (const r of rows.values()) {
+      const { id, value } = r.c
+      if (r.basic) out[id] = ['samples', 'fps'].includes(id) && r.value === value ? null : r.value
+      else if (r.value !== value) out.changes[id] = r.value
+    }
+    return out
+  }
+  function reason(c) {
+    if (c.animated) return 'Animated in Blender'
+    if (!c.needs) return ''
+    const control = rows.get(c.needs.id)
+    if (!control) return 'Unavailable in this scene'
+    const parentReason = reason(control.c)
+    if (parentReason && !control.c.animated) return parentReason
+    if (control.value === c.needs.value) return ''
+    const expected = control.c.options?.find((o) => o.value === c.needs.value)?.label ?? c.needs.value
+    return (
+      'Requires ' +
+      control.c.label +
+      ' ' +
+      (typeof expected === 'boolean' ? (expected ? 'on' : 'off') : expected)
+    )
+  }
+  function refresh() {
+    const term = search.value.trim().toLowerCase()
+    let total = 0,
+      visible = 0
+    for (const group of groups) {
+      let count = 0,
+        found = false
+      for (const section of group.sections) {
+        const show = section.show
+        const allowed = !show || rows.get(show.id)?.value === show.value
+        let match = false,
+          said = ''
+        for (const r of section.rows) {
+          const changed = r.value !== r.c.value
+          if (changed) count++
+          const editing = r.input.type === 'number' && document.activeElement === r.input
+          const hit = allowed && (!only || changed || editing) && (!term || r.text.includes(term))
+          match ||= hit
+          r.row.hidden = !hit && !r.disclosure
+          r.reset.hidden = !changed
+          r.row.classList.toggle('modified', changed)
+          const why = reason(r.c)
+          r.input.disabled = !!why
+          if (r.slider) r.slider.disabled = !!why
+          // say a reason once per run of rows, keep it as a tooltip on the others
+          const note = why === said && hit ? '' : why
+          if (hit) said = why
+          if (r.note.textContent !== note) r.note.textContent = note
+          r.row.title = why
+          if (r.slider) r.slider.style.setProperty('--at', (100 * (r.value - r.c.soft_min)) / (r.c.soft_max - r.c.soft_min) + '%')
+          r.row.classList.toggle('unavailable', !!why)
+        }
+        section.node.hidden = !match
+        if (section.body) {
+          const open = !!term || only || section.open
+          section.body.hidden = !open
+          section.rows[0].disclosure.setAttribute('aria-expanded', open)
+        }
+        found ||= match
+      }
+      total += count
+      if (found) visible++
+      group.node.hidden = !found
+      group.badge.textContent = count || ''
+      const open = group.basic || only || !!term || expanded.get(group.id) === true
+      group.body.hidden = !open
+      group.toggle?.setAttribute('aria-expanded', open)
+    }
+    $('#nothing').hidden = visible > 0
+    $('#changes').textContent = total + ' change' + (total === 1 ? '' : 's')
+    $('#reset').disabled = !total
+  }
+  function update(r, value, render = true) {
+    r.value = value
+    if (render) r.write()
+    save('file:' + file.file_id, settings())
+    refresh()
+  }
+  function control(c, parent, group, section, initial, fold) {
+    const row = make('div', parent, 'setting')
+    const label = fold ? section.label : c.label
+    const name = fold ? action(row, 'disclose', label, label) : make('label', row, 'name', label)
+    name.title = label
+    const r = {
+      row,
+      c,
+      basic: group.basic,
+      value: initial ?? c.value,
+      text: [group.label, section.label, c.label, c.help].join(' ').toLowerCase(),
+    }
+    rows.set(c.id, r)
+    row.dataset.id = c.id
+    if (fold) {
+      r.disclosure = name
+      name.onclick = () => {
+        section.open = !section.open
+        refresh()
+      }
+    }
+    const value = make('div', row, 'value')
+    const input = make(c.type === 'enum' ? 'select' : 'input', value)
+    r.input = input
+    input.id = 'setting-' + rows.size
+    input.setAttribute('aria-label', label)
+    if (!fold) name.htmlFor = input.id
+    if (c.type === 'bool') {
+      input.type = 'checkbox'
+      input.setAttribute('role', 'switch')
+      r.write = () => (input.checked = r.value)
+      input.onchange = () => update(r, input.checked)
+    } else if (c.type === 'enum') {
+      const current = make('small', row, 'selection')
+      value.classList.add('menu')
+      c.options.forEach((o, i) => {
+        const opt = new Option(o.label, String(i))
+        opt.title = o.help || ''
+        input.add(opt)
+      })
+      r.write = () => {
+        input.selectedIndex = c.options.findIndex((o) => o.value === r.value)
+        input.title = input.selectedOptions[0]?.textContent || ''
+        current.textContent = input.title.length > 19 ? input.title : ''
+        if (r.tip) {
+          r.tip.textContent =
+            [c.help, c.options[input.selectedIndex]?.help].filter(Boolean).join('\n') || input.title
+        }
+      }
+      input.onchange = () => update(r, c.options[input.selectedIndex].value)
+    } else if (c.type === 'color') {
+      input.type = 'color'
+      r.write = () => (input.value = r.value)
+      input.oninput = () => update(r, input.value, false)
+    } else {
+      input.type = 'number'
+      input.step = c.type === 'int' ? 1 : 10 ** -(c.digits ?? 3)
+      if (c.min != null) input.min = c.min
+      if (c.max != null) input.max = c.max
+      const span = c.soft_max - c.soft_min
+      if (
+        c.type === 'float' &&
+        Number.isFinite(c.soft_min) &&
+        Number.isFinite(c.soft_max) &&
+        span > 0 &&
+        (span <= 1000 || c.unit === 'K')
+      ) {
+        const slider = make('input', value, 'slider')
+        r.slider = slider
+        slider.type = 'range'
+        slider.min = c.soft_min
+        slider.max = c.soft_max
+        slider.step = input.step
+        slider.setAttribute('aria-label', label + ' slider')
+        slider.oninput = () => update(r, numberValue(c, slider))
+        value.prepend(slider)
+      }
+      if (c.unit) make('span', value, 'unit', c.unit)
+      r.write = () => {
+        input.value = r.value
+        if (r.slider) r.slider.value = r.value
+      }
+      input.onblur = () => {
+        if (input.value !== String(r.value)) update(r, numberValue(c, input))
+        else if (only) refresh()
+      }
+      input.oninput = () => {
+        if (Number.isFinite(input.valueAsNumber)) update(r, numberValue(c, input), false)
+        if (r.slider) r.slider.value = r.value
+      }
+    }
+    r.reset = action(row, 'undo', '↺', 'Reset ' + label)
+    r.reset.title = 'Reset to ' + c.value
+    r.reset.onclick = () => update(r, c.value)
+    const tip = c.help || c.options?.find((o) => o.help)?.help
+    if (tip) {
+      const help = action(row, 'help', 'i', 'Help for ' + label)
+      const text = make('div', row, 'tip', tip)
+      r.tip = text
+      text.id = 'tip-' + rows.size
+      help.setAttribute('aria-describedby', text.id)
+      input.setAttribute('aria-describedby', text.id)
+      help.onclick = () => help.focus()
+    }
+    r.write()
+    r.note = make('small', row, 'why')
+    r.note.id = 'why-' + rows.size
+    input.setAttribute(
+      'aria-describedby',
+      [input.getAttribute('aria-describedby'), r.note.id].filter(Boolean).join(' '),
+    )
+    return r
+  }
+  function load(data, draft, open = true) {
+    sequence++
+    file = data
+    save('current', file.file_id)
+    const scene = file.scene
+    $('#blank').hidden = true
+    form.hidden = false
+    $('#sceneName').textContent = file.name.replaceAll('_', '_\u200b')
+    $('#scene').textContent =
+      scene.width + ' × ' + scene.height + ' · ' + scene.samples + ' samples · ' + scene.fps + ' fps'
+    $('#warnings').textContent = [...file.warnings, !scene.camera && 'No scene camera found.']
+      .filter(Boolean)
+      .join('\n')
+    search.value = ''
+    only = false
+    $('#only').setAttribute('aria-pressed', false)
+    rows.clear()
+    const fragment = document.createDocumentFragment()
+    groups = [basic(scene, gpus()), ...file.controls].map((g, index) => {
+      const node = make('section', fragment, 'group')
+      const basic = index === 0
+      const head = basic
+        ? make('h3', node, 'base', g.label)
+        : action(node, 'disclose groupTitle', g.label, g.label)
+      const group = {
+        id: g.id,
+        label: g.label,
+        basic,
+        node,
+        badge: make('span', head, 'badge'),
+        body: make('div', node),
+      }
+      if (!basic) {
+        group.toggle = head
+        head.onclick = () => {
+          expanded.set(g.id, !expanded.get(g.id))
+          save('expanded', [...expanded])
+          refresh()
+        }
+      }
+      group.sections = g.sections.map((s) => {
+        const section = { label: s.label, show: s.show, node: make('div', group.body, 'part') }
+        const fold = g.sections.length > 5 && !s.show && s.items.length > 1 && s.items[0].type === 'bool'
+        if (!fold && s.label && s.label !== g.label) make('h4', section.node, '', s.label)
+        section.rows = s.items.map((c, i) => {
+          if (fold && i === 1) section.body = make('div', section.node, 'nested')
+          const initial = basic ? draft?.[c.id] : draft?.changes?.[c.id]
+          return control(c, section.body || section.node, group, section, initial, fold && i === 0)
+        })
+        return section
+      })
+      return group
+    })
+    $('#groups').replaceChildren(fragment)
+    refresh()
+    save('file:' + file.file_id, settings())
+    if (open) display(true)
+    if (open && wide.matches) window.scrollTo(0, 0)
+    scroll.scrollTop = 0
+  }
+  async function restore(id, draft, open) {
+    const token = ++sequence
+    try {
+      const response = await fetch('/api/files/' + encodeURIComponent(id))
+      if (token !== sequence) return
+      if (response.status === 404) {
+        if (read('current') === id) save('current', null)
+        return error('This .blend file is gone. Drop it again to edit its settings.')
+      }
+      if (!response.ok) throw Error()
+      const data = await response.json()
+      if (token === sequence) load(data, draft, open)
+    } catch {
+      error('Could not load settings. Check the local server.')
+    }
+  }
+  search.oninput = () => {
+    refresh()
+    scroll.scrollTop = Math.min(scroll.scrollTop, $('#filters').offsetTop)
+  }
+  $('#only').onclick = () => {
+    only = !only
+    $('#only').setAttribute('aria-pressed', only)
+    refresh()
+  }
+  $('#reset').onclick = () => {
+    for (const r of rows.values()) {
+      r.value = r.c.value
+      r.write()
+    }
+    save('file:' + file.file_id, settings())
+    refresh()
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    if (document.activeElement?.type === 'number') document.activeElement.blur()
+    const values = settings()
+    if (values.frame_end < values.frame_start)
+      return error('The last frame must be at least the first frame.')
+    const ok = await submit({
+      file_id: file.file_id,
+      name: file.name.replace(/\.blend$/i, ''),
+      kind: e.submitter?.value || 'test',
+      settings: values,
+    })
+    if (ok && !wide.matches) display(false)
+  }
+  return {
+    load,
+    edit: (j) => restore(j.file_id, j.settings, true),
+    sync(active) {
+      $('#next').hidden = !active
+      if (started) return
+      started = true
+      const id = read('current')
+      if (id) restore(id, read('file:' + id), false)
+    },
+  }
+}
