@@ -49,7 +49,8 @@ class Queue(Base):
     def test_stop_gpu_requeues_pauses_and_turns_off(self):
         j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.f.stop_gpu()
         self.until(lambda: self.f.gpu["state"] == "off"); self.assertEqual(j["status"], "queued"); self.assertFalse(self.f.running); self.assertEqual(self.w.rate, 0)
-        self.f.set_queue(True); self.done(j)
+        worked = j["seconds"]; self.assertGreater(worked, 0); time.sleep(1); self.f.set_queue(True); self.done(j)
+        self.assertGreater(j["seconds"], worked); self.assertLess(j["seconds"], j["finished"] - j["started"] - .9)    # the wait is not counted
 
     def test_cancel_then_stop_gpu_still_turns_off(self):
         j = self.add(frame_end=80); self.until(lambda: j["frames_done"] >= 2); self.f.act(j["id"], "cancel", {}); self.f.stop_gpu()

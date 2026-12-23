@@ -28,12 +28,13 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
                "changes": {"cycles/max_bounces": 8, "view/look": "Medium Contrast"}, "video": true},
   "width": 1920, "height": 1080,
   "frames_total": 1945, "frames_done": 412, "sec_per_frame": 4.9, "eta_s": 7511,
-  "units_used": 1.5, "units_left_est": 5.7,
+  "units_used": 1.5, "units_left_est": 5.7, "seconds": 0,
   "latest": "/api/jobs/a1b2c3/frames/412.png", "frame_numbers": null, "video": null,
   "output_dir": "/Users/.../data/output/...", "created": 0, "started": 0, "finished": null, "error": null
 }
 ```
 `kind`: `test` (5 frames spread over the range) or `full`. A finished test has `estimate: {"seconds": 9500, "units": 7.2}` for the full job, else `estimate` is null.
+`seconds` is the time spent working on the job so far, updated when it stops or finishes. Waiting in the queue is not counted.
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
 null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).

@@ -196,6 +196,9 @@ h1 svg {
   background: #96969e;
   margin-right: 7px;
 }
+#gpu.bad:before {
+  background: var(--red);
+}
 #gpu.on:before,
 #status.live:before {
   background: var(--blue);
@@ -236,27 +239,59 @@ h1 svg {
 main {
   padding: 36px 0 80px;
 }
-#notes,
-#offline,
-#warnings {
-  white-space: pre-line;
+#offline {
   font-size: 14px;
   margin-bottom: 18px;
 }
-#notes.failed {
-  color: var(--red);
-  font-weight: 600;
-}
-#notes,
 #warnings {
-  color: var(--warn);
+  white-space: pre-line;
 }
-#notes:empty {
-  display: none;
+.note {
+  --tone: var(--warn);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tone) 12%, var(--bg));
+}
+.note.bad {
+  --tone: var(--red);
+}
+.note p,
+#warnings {
+  color: var(--ink);
+}
+.note p:before {
+  content: '!';
+  display: inline-block;
+  width: 18px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--tone);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.note a {
+  flex: none;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: #bb3025;
+  color: white;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
 }
 #feature,
 #empty,
-.row,
+#jobs,
+#past,
+[popover],
 dialog {
   background: var(--panel);
   border-radius: 20px;
@@ -344,7 +379,7 @@ dialog {
 .stage:before {
   content: '';
   width: 100%;
-  aspect-ratio: 16/9;
+  aspect-ratio: var(--shape, 16/9);
 }
 .stage > * {
   position: absolute;
@@ -386,8 +421,16 @@ dialog h2[autofocus]:focus {
   line-height: 1.1;
   letter-spacing: -0.045em;
 }
+#left {
+  display: grid;
+  text-align: right;
+}
 #eta {
   font-weight: 500;
+}
+#ready {
+  font-size: 14px;
+  color: var(--muted);
 }
 #meter div {
   height: 100%;
@@ -460,16 +503,27 @@ progress::-webkit-progress-value {
 #hint {
   margin-top: 10px;
 }
-.row {
+#jobs,
+#past {
   margin-top: 12px;
-  border-radius: 14px;
-  padding: 15px 20px;
-  gap: 16px;
+  border-radius: 16px;
   box-shadow: none;
 }
-.thumb {
+#jobs:empty {
+  display: none;
+}
+.row {
+  padding: 12px 16px;
+  gap: 16px;
+}
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+.thumb,
+.row > svg {
+  flex: none;
   width: 88px;
-  aspect-ratio: 16/9;
+  height: 50px;
   object-fit: cover;
   border-radius: 7px;
 }
@@ -477,8 +531,8 @@ progress::-webkit-progress-value {
   display: none;
 }
 .row > svg {
-  width: 40px;
-  height: 40px;
+  padding: 13px;
+  background: var(--fill);
   color: var(--muted);
   stroke-width: 1.2;
 }
@@ -489,11 +543,45 @@ progress::-webkit-progress-value {
 .meta p {
   margin-top: 3px;
 }
-.controls,
-#actions {
-  flex-wrap: wrap;
+.controls {
+  flex: none;
+  gap: 4px;
 }
-.controls button[aria-label] {
+.controls .more.more,
+#actions .more:not(.primary) {
+  font-size: 20px;
+  width: 36px;
+  color: var(--ink);
+}
+#actions .more:not(.primary) {
+  margin-left: auto;
+}
+[popover] {
+  inset: auto;
+  margin: 0;
+  color: var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px #0003;
+}
+#menu {
+  min-width: 170px;
+  padding: 5px;
+}
+#menu button {
+  display: block;
+  width: 100%;
+  background: none;
+  text-align: left;
+  border-radius: 8px;
+  font-weight: 400;
+}
+#menu button:hover,
+#menu button:focus-visible {
+  background: var(--fill);
+  outline: none;
+  filter: none;
+}
+.controls button[aria-label]:not(.more) {
   font-size: 20px;
   width: 36px;
   color: var(--ink);
@@ -685,12 +773,17 @@ video {
   }
   .row {
     flex-wrap: wrap;
+    align-items: flex-start;
     gap: 10px;
     padding: 14px;
   }
   .controls {
     width: 100%;
-    gap: 5px;
+    padding-left: 93px;
+    margin-block: -4px -6px;
+  }
+  .note {
+    flex-wrap: wrap;
   }
   .info {
     padding: 14px 20px 20px;
@@ -742,4 +835,9 @@ video {
   button {
     transition: none;
   }
+}
+/* When the paused queue is the next step, its button is the only blue one */
+.resume #actions .primary {
+  background: var(--fill);
+  color: var(--ink);
 }

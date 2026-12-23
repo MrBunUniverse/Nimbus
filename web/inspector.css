@@ -45,7 +45,7 @@
   overflow-anchor: none;
 }
 .rail,
-.facts,
+#warnings,
 .foot,
 #filters,
 .part,
@@ -59,38 +59,25 @@
   border-bottom: 1px solid var(--line);
 }
 .rail h2 {
-  font-size: 16px;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.rail > div {
+  min-width: 0;
 }
 #fold {
   font-size: 22px;
   color: var(--muted);
   margin-right: -9px;
 }
-#blank {
-  text-align: center;
-  margin: auto;
-  padding: 28px;
-}
-#blank svg {
-  width: 40px;
-  height: 40px;
-  color: var(--muted);
-  stroke-width: 1.2;
-}
 #inspector p {
   font-size: 13px;
-  margin: 4px 0 0;
+  margin: 2px 0 0;
 }
-#blank button {
-  margin-top: 16px;
-}
-.facts {
-  padding-block: 14px 6px;
-}
-#sceneName {
-  text-wrap: wrap;
-  font-weight: 600;
-  font-size: 15px;
+#inspector #warnings {
+  padding-block: 10px;
+  margin: 0;
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
 }
 #filters {
   position: sticky;
@@ -211,14 +198,22 @@
   position: relative;
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 19px 46% 21px;
+  grid-template-columns: minmax(0, 1fr) auto 46%;
   min-height: 32px;
   font-size: 13px;
 }
+.setting:not(:has(.slider, select)) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.label {
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
 .setting .name,
 .setting .disclose {
-  grid-column: 1;
-  grid-row: 1;
+  width: auto;
   overflow-wrap: anywhere;
   white-space: normal;
   font-size: 13px;
@@ -336,7 +331,6 @@
   font-size: 12px;
   color: var(--muted);
   text-align: right;
-  margin-right: 21px;
   padding-bottom: 4px;
 }
 .why:empty,
@@ -361,14 +355,24 @@
   grid-row: 1;
 }
 .undo {
-  grid-column: 4;
+  grid-column: 2;
+  width: 24px;
   color: var(--blue);
   font-size: 16px;
 }
 .help {
-  grid-column: 2;
+  position: relative;
+  flex: none;
+  width: 24px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
+}
+.help:before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 7.5px) calc(50% - 7.5px);
+  border: 1px solid;
+  border-radius: 50%;
 }
 @media (hover: hover) {
   .help {
@@ -381,16 +385,14 @@
 }
 .tip {
   display: none;
-  grid-column: 1/-1;
-  white-space: pre-line;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 4px 0 8px;
-  overflow-wrap: anywhere;
 }
-.help:hover + .tip,
-.help:focus + .tip {
-  display: block;
+#tip {
+  max-width: min(300px, 90vw);
+  padding: 9px 12px;
+  white-space: pre-line;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .nested {
   border-left: 1px solid var(--line);
@@ -433,18 +435,22 @@
     top: 0;
     z-index: 3;
   }
-  .inspecting #blank .pick {
+  #fold {
     display: none;
   }
-  .inspecting #blank {
-    margin: 60px auto auto;
+  /* One blue button at a time, see emphasis() in app.js */
+  .settled #settings .primary,
+  .inspecting:not(.settled) main .primary {
+    background: var(--fill);
+    color: var(--ink);
   }
   .inspecting .bar {
     width: calc(100% - 64px);
   }
   .inspecting main {
-    width: min(calc(100% - 444px), 1200px);
-    margin-left: max(32px, calc((100% - 1580px) / 2));
+    --w: min(100% - 444px, 1200px, 117vh);
+    width: var(--w);
+    margin-left: calc((100% - 380px - var(--w)) / 2);
     padding-top: 28px;
   }
   #inspector {
@@ -457,9 +463,6 @@
   }
   .inspecting .stage {
     min-height: 0;
-  }
-  .inspecting .stage:before {
-    max-height: 52vh;
   }
   .inspecting .info {
     display: grid;
@@ -498,11 +501,12 @@
     margin-left: auto;
     padding-inline: 22px;
   }
+  .inspecting #actions .more:not(.primary) {
+    margin-left: -5px;
+    font-size: 20px;
+  }
   .inspecting #actions button:not(.primary) {
     font-size: 13px;
-  }
-  .inspecting .controls {
-    max-width: 48%;
   }
 }
 @media (max-width: 1099px) {

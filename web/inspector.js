@@ -84,7 +84,19 @@ function numberValue(c, input) {
   const n = Number(input.valueAsNumber.toFixed(c.type === 'int' ? 0 : (c.digits ?? 3)))
   return Math.max(c.min ?? -Infinity, Math.min(c.max ?? Infinity, n))
 }
-export function createInspector({ error, gpus, submit }) {
+const bubble = $('#tip')
+const hideTip = () => bubble.hidePopover()
+function showTip(help, text) {
+  bubble.textContent = text
+  bubble.showPopover()
+  const at = help.getBoundingClientRect(),
+    box = bubble.getBoundingClientRect(),
+    { clientWidth, clientHeight } = document.documentElement
+  bubble.style.left = Math.max(12, Math.min(at.left - 10, clientWidth - box.width - 12)) + 'px'
+  bubble.style.top =
+    (at.bottom + 4 + box.height > clientHeight - 8 ? at.top - 4 - box.height : at.bottom + 4) + 'px'
+}
+export function createInspector({ error, gpus, submit, changed }) {
   const panel = $('#inspector'),
     form = $('#settings'),
     scroll = $('#scroll'),
@@ -98,7 +110,10 @@ export function createInspector({ error, gpus, submit }) {
     tab = read('tab', 'render'),
     started = false,
     sequence = 0
+  // There is nothing to show until a file is loaded
   function display(open, remember = true) {
+    $('#toggle').hidden = !file
+    open &&= !!file
     if (remember && wide.matches) save('open', open)
     if (!open) panel.close()
     else if (!panel.open) {
@@ -234,6 +249,14 @@ export function createInspector({ error, gpus, submit }) {
     $('#nothing').hidden = visible > 0
     $('#changes').textContent = total + ' change' + (total === 1 ? '' : 's')
     $('#reset').disabled = !total
+    const { width, height, samples, fps } = file.scene
+    const value = (id) => rows.get(id).value
+    const h = value('height') || height
+    const w = value('height') ? Math.round((h * width) / height / 2) * 2 : width
+    $('#next').textContent =
+      'Next job · ' + w + ' × ' + h + ' · ' + (value('samples') ?? samples) + ' samples · ' + (value('fps') ?? fps) + ' fps'
+    $('#full').textContent = value('video') ? 'Render full video' : 'Render all frames'
+    changed()
   }
   function update(r, value, render = true) {
     r.value = value
@@ -244,7 +267,9 @@ export function createInspector({ error, gpus, submit }) {
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
     const label = fold ? section.label : c.label
-    const name = fold ? action(row, 'disclose', label, label) : make('label', row, 'name', label)
+    const head = make('div', row, 'label')
+    const shown = label.replaceAll('_', '_\u200b')
+    const name = fold ? action(head, 'disclose', shown, label) : make('label', head, 'name', shown)
     name.title = label
     const r = {
       row,
@@ -337,13 +362,20 @@ export function createInspector({ error, gpus, submit }) {
     r.reset.onclick = () => update(r, c.value)
     const tip = c.help || c.options?.find((o) => o.help)?.help
     if (tip) {
-      const help = action(row, 'help', 'i', 'Help for ' + label)
+      const help = action(head, 'help', 'i', 'Help for ' + label)
       const text = make('div', row, 'tip', tip)
       r.tip = text
       text.id = 'tip-' + rows.size
       help.setAttribute('aria-describedby', text.id)
       input.setAttribute('aria-describedby', text.id)
       help.onclick = () => help.focus()
+      help.onfocus = help.onmouseenter = () => showTip(help, text.textContent)
+      help.onblur = help.onmouseleave = hideTip
+      help.onkeydown = (e) => {
+        if (e.key !== 'Escape') return
+        e.preventDefault()
+        hideTip()
+      }
     }
     r.write()
     r.note = make('small', row, 'why')
@@ -359,11 +391,7 @@ export function createInspector({ error, gpus, submit }) {
     file = data
     save('current', file.file_id)
     const scene = file.scene
-    $('#blank').hidden = true
-    form.hidden = false
     $('#sceneName').textContent = file.name.replaceAll('_', '_\u200b')
-    $('#scene').textContent =
-      scene.width + ' × ' + scene.height + ' · ' + scene.samples + ' samples · ' + scene.fps + ' fps'
     $('#warnings').textContent = [...file.warnings, !scene.camera && 'No scene camera found.']
       .filter(Boolean)
       .join('\n')
@@ -414,7 +442,7 @@ export function createInspector({ error, gpus, submit }) {
     $('#groups').replaceChildren(fragment)
     refresh()
     save('file:' + file.file_id, settings())
-    if (open) display(true)
+    display(open || (wide.matches && read('open', true)), open)
     if (open && wide.matches) window.scrollTo(0, 0)
     scroll.scrollTop = 0
   }
@@ -434,6 +462,7 @@ export function createInspector({ error, gpus, submit }) {
       error('Could not load settings. Check the local server.')
     }
   }
+  scroll.onscroll = hideTip
   search.oninput = () => {
     refresh()
     scroll.scrollTop = Math.min(scroll.scrollTop, $('#filters').offsetTop)
@@ -468,8 +497,13 @@ export function createInspector({ error, gpus, submit }) {
   return {
     load,
     edit: (j) => restore(j.file_id, j.settings, true),
-    sync(active) {
-      $('#next').hidden = !active
+    // True if the sidebar holds the same settings this job used
+    matches: (j) =>
+      file?.file_id === j.file_id &&
+      [...rows.values()].every(
+        ({ basic, c, value }) => ((basic ? j.settings : j.settings.changes)?.[c.id] ?? c.value) === value,
+      ),
+    sync() {
       if (started) return
       started = true
       const id = read('current')

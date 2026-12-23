@@ -117,7 +117,7 @@ class Farm:
         with self.cv:
             jobs = []
             for j in self.jobs:
-                v = {k: x for k, x in j.items() if k not in ("folder", "last", "output_total", "base_fps")}
+                v = {k: x for k, x in j.items() if k not in ("folder", "last", "output_total", "base_fps", "resumed")}
                 v["output_dir"] = self.out(j)
                 v["latest"] = f"/api/jobs/{j['id']}/frames/{j['last']}.png" if j["last"] else None
                 v["video"] = f"/api/jobs/{j['id']}/video" if j["video"] else None
@@ -160,7 +160,7 @@ class Farm:
             self.jobs.append({
                 "id": jid, "name": name, "file": f["name"], "file_id": f["file_id"], "kind": d["kind"], "status": "queued", "note": "", "settings": s,
                 "width": round(h * f["scene"]["width"] / f["scene"]["height"] / 2) * 2 if s["height"] else f["scene"]["width"], "height": h,
-                "frames_total": len(nums) if nums else total, "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "frame_numbers": nums,
+                "frames_total": len(nums) if nums else total, "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "seconds": 0, "frame_numbers": nums,
                 "video": None, "estimate": None, "created": time.time(), "started": None, "finished": None, "error": None, "last": None,
                 "output_total": total, "base_fps": f["scene"]["fps"],
                 "folder": f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'render'}-{d['kind']}-{jid}"})
@@ -250,7 +250,7 @@ class Farm:
                     self.stop.clear(); self.why = None
                     why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
                     if why: self.running = False; j["note"] = note; self.save(); j = None
-                    else: j.update(status="preparing", note="Starting", error=None, started=j["started"] or time.time()); self.save()
+                    else: j.update(status="preparing", note="Starting", error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
             if j:
                 try: self._run(j)
                 except Exception as e: self._end(j, "failed", str(e) if isinstance(e, WorkerError) else f"Something went wrong: {e}")
@@ -264,6 +264,7 @@ class Farm:
 
     def _end(self, j, status, error=None):
         with self.cv:
+            j["seconds"] = round(j.get("seconds", 0) + time.time() - j["resumed"], 1)    # working time only, not time spent waiting
             j.update(status=status, note="", error=error, finished=None if status == "queued" else time.time())
             if self.gpu["state"] == "busy": self.gpu["state"] = "ready"
             self._changed()

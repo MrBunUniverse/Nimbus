@@ -27,13 +27,15 @@
         </div>
         <button id="preferences" aria-label="Preferences" title="Preferences">
           <svg viewBox="0 0 24 24">
-            <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
-            <circle cx="9.5" cy="7" r="2.5" />
-            <circle cx="14.5" cy="17" r="2.5" />
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.18V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 7.18 19.73l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.27 7.18l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.82 1.18l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
           </svg>
         </button>
         <button
           id="toggle"
+          hidden
           aria-label="Render settings"
           title="Render settings"
           aria-controls="inspector"
@@ -67,7 +69,7 @@
           <h2 id="title"></h2>
           <p id="spec"></p>
           <div id="progress">
-            <div class="line"><strong id="percent"></strong><span id="eta"></span></div>
+            <div class="line"><strong id="percent"></strong><div id="left"><span id="eta"></span><span id="ready"></span></div></div>
             <div id="meter" role="progressbar" aria-label="Render progress"><div></div></div>
             <div class="line"><span id="count"></span><span id="speed"></span></div>
           </div>
@@ -99,22 +101,15 @@
     </dialog>
     <dialog id="inspector" aria-label="Render settings">
       <div class="line rail">
-        <h2 tabindex="-1" autofocus>Render settings</h2>
+        <div>
+          <h2 id="sceneName" tabindex="-1" autofocus></h2>
+          <p id="next"></p>
+        </div>
         <button type="button" aria-label="Close settings" id="fold">×</button>
       </div>
-      <div id="blank">
-        <svg><use href="#cube" /></svg>
-        <p>Drop a .blend file to see its settings.</p>
-        <button class="pick">Choose file</button>
-      </div>
-      <form id="settings" hidden novalidate>
+      <form id="settings" novalidate>
         <div id="scroll">
-          <div class="facts">
-            <h3 id="sceneName"></h3>
-            <p id="scene"></p>
-            <p id="warnings"></p>
-            <p id="next">Changes apply only to new jobs.</p>
-          </div>
+          <p id="warnings"></p>
           <div id="filters">
             <div id="tabs" role="tablist" aria-label="Setting categories"></div>
             <input
@@ -133,11 +128,13 @@
           </div>
           <footer>
             <button class="primary" value="test">Test 5 frames</button
-            ><button value="full">Render all</button>
+            ><button value="full" id="full">Render full video</button>
           </footer>
         </div>
       </form>
     </dialog>
+    <div id="menu" popover role="menu"></div>
+    <div id="tip" popover="manual"></div>
     <dialog id="prefs" aria-labelledby="pt">
       <form>
         <h2 id="pt" autofocus tabindex="-1">Preferences</h2>
