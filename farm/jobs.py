@@ -1,12 +1,11 @@
 """Job queue: one GPU, one job at a time. Frames on disk are the truth, so any job can resume."""
-import json, os, re, secrets, shutil, subprocess, threading, time
+import json, math, os, re, secrets, shutil, subprocess, threading, time
 
 from .worker import WorkerError
 
 GPUS = [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": None, "blurb": "Heavy scenes"}]
 RATE = {g["id"]: g["rate"] for g in GPUS}
 ACTIVE = ("preparing", "rendering", "finishing")
-BOUNCES = ("total", "diffuse", "glossy", "transmission", "transparent")
 MIN_DISK_GB = 2
 
 
@@ -20,11 +19,31 @@ def _int(v, lo, hi, what, none=False):
     return v
 
 
-def clean_settings(s, scene):
+def items(controls): return {i["id"]: i for g in controls for x in g["sections"] for i in x["items"]}
+
+
+def clean_changes(changes, controls):
+    """Only ids this file really has, with the right type and range. Values equal to the saved ones are dropped."""
+    if changes is None: return {}
+    if not isinstance(changes, dict): raise BadRequest("Changed settings are not valid.")
+    known, out = items(controls), {}
+    for i, v in changes.items():
+        d = known.get(i)
+        if not d: raise BadRequest(f"This file has no setting {i[:80]}.")
+        t = d["type"]; number = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        ok = {"bool": isinstance(v, bool), "int": number and v == int(v), "float": number, "color": isinstance(v, str) and bool(re.fullmatch("#[0-9a-f]{6}", v)),
+              "enum": isinstance(v, str) and any(v == o["value"] for o in d.get("options", []))}[t]
+        if not ok: raise BadRequest(f"{d['label']} has a value that does not fit.")
+        if number and (d["min"] is not None and v < d["min"] or d["max"] is not None and v > d["max"]): raise BadRequest(f"{d['label']} must be from {d['min']} to {d['max']}." if d["max"] is not None else f"{d['label']} must be at least {d['min']}.")
+        if d["animated"]: raise BadRequest(f"{d['label']} is animated in Blender, so it cannot be changed here.")
+        if t == "int": v = int(v)
+        if v != d["value"]: out[i] = v
+    return out
+
+
+def clean_settings(s, scene, controls=()):
     if not isinstance(s, dict): raise BadRequest("Settings are missing.")
     if s.get("gpu") not in RATE: raise BadRequest("Choose a GPU from the list.")
-    b = s.get("bounces") or {}
-    if not isinstance(b, dict): raise BadRequest("Light bounces are not valid.")
     a = _int(s.get("frame_start", scene["frame_start"]), 0, 1_000_000, "First frame")
     z = _int(s.get("frame_end", scene["frame_end"]), 0, 1_000_000, "Last frame")
     if z < a: raise BadRequest("Last frame must be after the first frame.")
@@ -32,7 +51,7 @@ def clean_settings(s, scene):
     if h and h % 2: raise BadRequest("Height must be an even number.")
     return {"gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
             "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
-            "bounces": {k: _int(b.get(k), 0, 1024, f"{k.capitalize()} bounces", True) for k in BOUNCES}, "video": s.get("video") is not False}
+            "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}
 
 
 def output_total(s, scene):
@@ -113,8 +132,17 @@ class Farm:
     # ---------- actions ----------
     def add_file(self, fid, name, size, info):
         with self.cv:
-            self.files[fid] = {"file_id": fid, "name": name, "size": size, **info}; self.save()
-            return self.files[fid]
+            f = {"file_id": fid, "name": name, "size": size, "scene": info["scene"], "warnings": info["warnings"]}
+            with open(self._controls(fid), "w") as h: json.dump(info["controls"], h)    # large, so not in state.json
+            self.files[fid] = f; self.save()
+            return self.file(fid)
+
+    def _controls(self, fid): return os.path.join(self.data, "files", fid + ".json")
+
+    def file(self, fid):
+        with self.cv:
+            if fid not in self.files: raise BadRequest("Add the Blender file again.")
+            with open(self._controls(fid)) as h: return {**self.files[fid], "controls": json.load(h)}
 
     def blend(self, fid): return os.path.join(self.data, "files", fid + ".blend")
 
@@ -124,7 +152,7 @@ class Farm:
             if not f: raise BadRequest("Add the Blender file again.")
             if d.get("kind") not in ("test", "full"): raise BadRequest("Choose a test or the full render.")
             if not f["scene"]["camera"]: raise BadRequest("This scene has no active camera.")
-            s = clean_settings(d.get("settings"), f["scene"]); total = output_total(s, f["scene"])
+            s = clean_settings(d.get("settings"), f["scene"], self.file(f["file_id"])["controls"]); total = output_total(s, f["scene"])
             if total > 99_999: raise BadRequest("That is more than 99,999 frames. Choose a shorter range or lower FPS.")
             nums = test_frames(total) if d["kind"] == "test" else None
             name = str(d.get("name") or f["name"].removesuffix(".blend")).strip()[:80] or "Untitled"

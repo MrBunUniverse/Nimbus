@@ -56,6 +56,7 @@ def make_server(farm: Farm, port=8420, reader=read_scene):
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             try:
                 if path == "/api/state": return self.send(farm.state())
+                if m := re.fullmatch(r"/api/files/([0-9a-f]+)", path): return self.send(farm.file(m[1]))
                 if m := re.fullmatch(r"/api/jobs/([0-9a-f]+)/(?:frames/(\d{1,5})\.png|(video))", path):
                     with farm.cv: j = farm.job(m[1]); p = os.path.join(farm.out(j), "video.mp4") if m[3] else farm.frame(j, int(m[2]))
                     return self.file(p)

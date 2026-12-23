@@ -1,19 +1,21 @@
 """python3 -m unittest -v   (simulated GPU, never touches Colab)"""
 import http.client, json, os, tempfile, threading, time, unittest
-from farm.jobs import BadRequest, Farm, clean_settings, output_total, test_frames as spread
+from farm.jobs import BadRequest, Farm, clean_changes, clean_settings, output_total, test_frames as spread
 from farm.server import make_server
 from farm.worker import Simulator, WorkerError
 
-SCENE = {"width": 1440, "height": 810, "samples": 16, "fps": 24, "frame_start": 1, "frame_end": 12, "camera": True,
-         "bounces": {"total": 3, "diffuse": 2, "glossy": 3, "transmission": 3, "transparent": 3}}
-SET = {"gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 12, "bounces": {}, "video": True}
+SCENE = {"width": 1440, "height": 810, "samples": 16, "fps": 24, "frame_start": 1, "frame_end": 12, "camera": True}
+def ctl(i, t, v, **k): return {"id": i, "label": i, "help": "", "type": t, "value": v, "min": None, "max": None, "animated": False, **k}
+CTL = [{"id": "g", "label": "G", "sections": [{"label": "S", "show": None, "items": [ctl("cycles/max_bounces", "int", 3, min=0, max=1024), ctl("view/exposure", "float", 0.25, min=-32, max=32),
+       ctl("cycles/use_denoising", "bool", True), ctl("view/look", "enum", "None", options=[{"value": "None"}, {"value": "High"}]), ctl("light/A/color", "color", "#ffffff"), ctl("light/A/energy", "float", 5.0, animated=True)]}]}]
+SET = {"gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 12, "changes": {}, "video": True}
 
 
 class Base(unittest.TestCase):
     speed = 0.02
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory(); self.w = Simulator(self.speed, 0.02); self.f = self.make(); self.f.start()
-        self.f.add_file("f1", "Scene.blend", 1, {"scene": SCENE, "warnings": []})
+        self.f.add_file("f1", "Scene.blend", 1, {"scene": SCENE, "warnings": [], "controls": CTL})
     def make(self): return Farm(self.dir.name, self.w)
     def tearDown(self): self.f.close(); self.dir.cleanup()
     def add(self, kind="full", **s): self.f.add_job({"file_id": "f1", "name": "A", "kind": kind, "settings": {**SET, **s}}); return self.f.jobs[-1]
@@ -100,8 +102,16 @@ class Settings(unittest.TestCase):
             self.assertEqual(output_total(clean_settings({**SET, "frame_end": 1945, "fps": fps}, s), s), n)
     def test_spread(self): self.assertEqual(spread(1945), [1, 487, 973, 1459, 1945]); self.assertEqual(spread(2), [1, 2]); self.assertEqual(spread(1), [1])
     def test_bad(self):
-        for bad in ({"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"bounces": {"total": -1}}, {"bounces": 3}):
+        for bad in ({"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"changes": 3}):
             with self.assertRaises(BadRequest, msg=bad): clean_settings({**SET, **bad}, SCENE)
+
+    def test_changes(self):
+        ok = {"cycles/max_bounces": 8, "view/exposure": 1, "cycles/use_denoising": False, "view/look": "High", "light/A/color": "#336699"}
+        self.assertEqual(clean_changes(ok, CTL), ok)
+        self.assertEqual(clean_changes({"cycles/max_bounces": 3, "view/look": "None"}, CTL), {})
+        for i, v in (("cycles/max_bounces", 8.5), ("cycles/max_bounces", True), ("cycles/max_bounces", -1), ("cycles/max_bounces", float("nan")), ("view/exposure", 99), ("view/exposure", "1"), ("cycles/use_denoising", 1),
+                     ("view/look", "Nope"), ("light/A/color", "red"), ("light/A/energy", 9.0), ("render/filepath", "/x"), ("view/look", ["High"])):
+            with self.assertRaises(BadRequest, msg=(i, v)): clean_changes({i: v}, CTL)
 
 
 class Http(Base):
@@ -110,7 +120,7 @@ class Http(Base):
         def reader(p):
             with open(p, "rb") as f:
                 if f.read(7) != b"BLENDER": raise ValueError("This is not a Blender file.")
-            return {"scene": SCENE, "warnings": []}
+            return {"scene": SCENE, "warnings": [], "controls": CTL}
         self.s = make_server(self.f, 0, reader); threading.Thread(target=self.s.serve_forever, daemon=True).start()
     def tearDown(self): self.s.shutdown(); self.s.server_close(); super().tearDown()
     def call(self, m, p, body=None, **h):
@@ -121,8 +131,9 @@ class Http(Base):
     def test_upload_render_and_download(self):
         r, b = self.call("POST", "/api/files?name=..%2F..%2FMy%20Scene.blend", b"BLENDER" + b"x" * 3_000_000); self.assertEqual(r.status, 200, b)
         f = json.loads(b); self.assertEqual(f["name"], "My Scene.blend")
-        r, b = self.call("POST", "/api/jobs", {"file_id": f["file_id"], "name": "<b>x", "kind": "full", "settings": SET}); self.assertEqual(r.status, 200, b)
-        j = self.f.jobs[-1]; self.done(j); v = json.loads(self.call("GET", "/api/state")[1])["jobs"][-1]
+        self.assertEqual(json.loads(self.call("GET", f"/api/files/{f['file_id']}")[1]), f); self.assertEqual(self.call("GET", "/api/files/abc")[0].status, 404)
+        r, b = self.call("POST", "/api/jobs", {"file_id": f["file_id"], "name": "<b>x", "kind": "full", "settings": {**SET, "changes": {"cycles/max_bounces": 8}}}); self.assertEqual(r.status, 200, b)
+        j = self.f.jobs[-1]; self.assertEqual(j["settings"]["changes"], {"cycles/max_bounces": 8}); self.done(j); v = json.loads(self.call("GET", "/api/state")[1])["jobs"][-1]
         self.assertEqual(self.call("GET", v["latest"])[1][:4], b"\x89PNG")
         r, b = self.call("GET", v["video"], Range="bytes=0-99"); self.assertEqual((r.status, len(b)), (206, 100))
         r, b = self.call("GET", v["video"], Range="bytes=999999999-"); self.assertEqual(r.status, 416)

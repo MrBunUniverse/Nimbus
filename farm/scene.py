@@ -25,6 +25,8 @@ def read_scene(path):
 
 def _inside_blender():
     import bpy
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from controls import describe
     s = bpy.context.scene; r = s.render; c = s.cycles
     warn = []
     loose = [i.name for i in bpy.data.images if i.users and i.source in {"FILE", "SEQUENCE", "MOVIE", "TILED"} and not i.packed_file and not len(i.packed_files)]
@@ -39,10 +41,8 @@ def _inside_blender():
         warn.append("This scene does not use Cycles. The farm will render it with Cycles, so it may look different.")
     pct = r.resolution_percentage
     scene = dict(width=r.resolution_x * pct // 100, height=r.resolution_y * pct // 100, samples=c.samples, fps=round(r.fps / r.fps_base, 3),
-                 frame_start=s.frame_start, frame_end=s.frame_end, camera=bool(s.camera),
-                 bounces=dict(total=c.max_bounces, diffuse=c.diffuse_bounces, glossy=c.glossy_bounces,
-                              transmission=c.transmission_bounces, transparent=c.transparent_max_bounces))
-    print("FARM_SCENE " + json.dumps({"scene": scene, "warnings": warn}), flush=True)
+                 frame_start=s.frame_start, frame_end=s.frame_end, camera=bool(s.camera))
+    print("FARM_SCENE " + json.dumps({"scene": scene, "warnings": warn, "controls": describe(s)}), flush=True)
 
 
 if __name__ == "__main__":

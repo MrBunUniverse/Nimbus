@@ -25,7 +25,7 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
   "id": "a1b2c3", "name": "FibeMini v13", "file": "FibeMini_v13.blend", "file_id": "f1", "kind": "full",
   "status": "rendering", "note": "Rendering frame 412",
   "settings": {"gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 1945,
-               "bounces": {"total": null, "diffuse": null, "glossy": null, "transmission": null, "transparent": null}, "video": true},
+               "changes": {"cycles/max_bounces": 8, "view/look": "Medium Contrast"}, "video": true},
   "width": 1920, "height": 1080,
   "frames_total": 1945, "frames_done": 412, "sec_per_frame": 4.9, "eta_s": 7511,
   "units_used": 1.5, "units_left_est": 5.7,
@@ -36,12 +36,13 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
 `kind`: `test` (5 frames spread over the range) or `full`. A finished test has `estimate: {"seconds": 9500, "units": 7.2}` for the full job, else `estimate` is null.
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
-null in height/samples/fps/bounces = as saved in the .blend.
+null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).
 
 ## Actions (JSON body, all return the new state unless noted)
 | Call | Body / result |
 |---|---|
 | `POST /api/files?name=Scene.blend` | raw file bytes. Returns a File (below). Reads the scene with local Blender, takes a few seconds |
+| `GET /api/files/{file_id}` | the same File again, for "edit settings" on a job (`job.file_id`) or after a page reload. 404 when gone |
 | `POST /api/jobs` | `{file_id, name, kind, settings}` |
 | `POST /api/jobs/{id}/cancel` | stops it, finished frames are kept |
 | `POST /api/jobs/{id}/retry` | failed/cancelled job continues with only the missing frames |
@@ -58,7 +59,22 @@ null in height/samples/fps/bounces = as saved in the .blend.
 ### File
 ```json
 {"file_id": "f1", "name": "Scene.blend", "size": 16662230,
- "scene": {"width": 1440, "height": 810, "samples": 16, "fps": 24, "frame_start": 1, "frame_end": 1945,
-           "bounces": {"total": 3, "diffuse": 2, "glossy": 3, "transmission": 3, "transparent": 3}, "camera": true},
- "warnings": ["2 textures are not packed: wood.png, logo.png"]}
+ "scene": {"width": 1440, "height": 810, "samples": 16, "fps": 24, "frame_start": 1, "frame_end": 1945, "camera": true},
+ "warnings": ["2 textures are not packed: wood.png, logo.png"],
+ "controls": []}
 ```
+
+### Controls
+Read from the file by Blender, so every .blend has its own list (about 500 for the booth file, most of them per camera and per light).
+```json
+[{"id": "light-paths", "label": "Light paths", "sections": [
+   {"label": "Bounces", "show": null, "items": [
+     {"id": "cycles/max_bounces", "label": "Total", "help": "Total maximum number of bounces", "type": "int", "value": 3,
+      "min": 0, "max": 1024, "soft_min": 0, "soft_max": 1024, "unit": null, "animated": false}]}]}]
+```
+- `type`: `bool`, `int`, `float` (has `digits`), `enum` (has `options: [{value, label, help}]`), `color` (`#rrggbb`, lower case).
+- `value` is what the .blend has. `min`/`max` are hard limits, null = none. `soft_*` is a sensible slider range, null = none.
+- `needs: {id, value}` on an item: useful only while that other control has that value (else show it disabled). It can chain.
+- `show: {id, value}` on a section: hide the section unless that control has that value (camera sections follow the active camera).
+- `animated: true`: keyframes control it, so it cannot be changed (the server refuses it).
+- Send `settings.changes` as `{id: value}`. The server checks ids, types and limits and drops values equal to the saved ones.
