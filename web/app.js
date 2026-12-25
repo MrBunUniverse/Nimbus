@@ -50,12 +50,13 @@ $('#libraryToggle').onclick = () => {
   }
 }
 $('#views').onclick = () => { library(false); inspector.hide() }
+addEventListener('click', () => $('#views').setAttribute('aria-pressed', $('#library').hidden && !$('#inspector').open))
 function dock(panel) {
+  const trigger = document.activeElement // before the view switch moves focus
   if (compact.matches) $('#views').click() // forms and errors live in the main view
   for (const other of document.querySelectorAll('#tools dialog[open]'))
     if (other !== panel && other.id !== 'upload' && panel.id !== 'error') other.close()
   if (!panel.open) {
-    const trigger = document.activeElement
     panel.addEventListener('close', () => {
       if (trigger.isConnected && document.activeElement === document.body) trigger.focus({ preventScroll: true })
     }, { once: true })
@@ -665,8 +666,9 @@ function emphasis() {
 // What the settings on screen would cost, next to the button that spends it
 function forecast() {
   const plan = state && inspector.plan()
+  $('#forecast').hidden = !plan || inspector.editing()
   if (!plan) return
-  const test = state.jobs.findLast((j) => j.status === 'done' && j.sec_per_frame && inspector.matches(j))
+  const test = state.jobs.findLast((j) => j.kind === 'test' && j.status === 'done' && j.sec_per_frame && inspector.matches(j, true))
   const seconds = test && test.sec_per_frame * plan.frames
   const rate = test && state.gpus.find((g) => g.id === test.settings.gpu)?.rate
   put('#forecast', test

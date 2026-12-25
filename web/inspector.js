@@ -316,7 +316,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     // Dropping the same file again gets a new id. Keep only real changes, so edits made in Blender still come through.
     const mine = { changes: values.changes }
     for (const r of rows.values()) if (r.basic) mine[r.c.id] = r.value === r.c.value ? null : r.value
-    save('name:' + file.name, mine)
+    save('mine:' + file.name, mine)
   }
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
@@ -385,6 +385,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
           b.onclick = () => update(r, o.value)
           return b
         })
+        r.seg = seg
+        name.onclick = () => seg.querySelector('[aria-pressed=true]')?.focus()
         const write = r.write
         r.write = () => {
           write()
@@ -454,6 +456,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       }
     }
     r.write()
+    r.seg?.setAttribute('aria-describedby', input.getAttribute('aria-describedby') || '')
     r.note = make('small', row, 'why')
     r.note.id = 'why-' + rows.size
     input.setAttribute(
@@ -566,7 +569,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (editing) leave()
     const from = file && { name: file.name, list: changedRows().map((r) => ({ ...r.c, now: r.value })) }
     name = null
-    const saved = read('name:' + data.name)
+    const saved = read('mine:' + data.name)
     load(data, saved)
     if (saved && changedRows().length) return toast('Restored your settings for this file.')
     if (!from?.list.length) return
@@ -660,10 +663,11 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     hide: () => display(false, false),
     editing: () => !!editing,
     // True if the sidebar holds the same settings this job used
-    matches: (j) =>
+    // `picture` ignores what changes which frames are made, not how each one looks
+    matches: (j, picture) =>
       file?.file_id === j.file_id &&
       [...rows.values()].every(
-        ({ basic, c, value }) => !active(c.id) ||
+        ({ basic, c, value }) => !active(c.id) || (picture && ['frame_start', 'frame_end', 'video', 'preview'].includes(c.id)) ||
           ((basic ? j.settings : j.settings.changes)?.[c.id === 'eevee_samples' ? 'samples' : c.id] ?? c.value) === value,
       ),
     sync(fallback) {
