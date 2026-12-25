@@ -6,6 +6,12 @@ Drop a packed .blend into Nimbus. Under Render → Quality, choose Cycles or EEV
 
 EEVEE uses headless OpenGL. On first use per session, Nimbus extracts the matching NVIDIA graphics package under /content/farm/gl on Colab. The first frame can take over a minute. If compatible libraries are unavailable, try Cycles.
 
+During a render, **Colab performance** shows GPU and CPU load, memory and disk use, Blender disk activity, and transfer information. Readings arrive with frame checks, typically every few seconds. A slow transfer can delay the next reading. Upload and download rates are averages for completed file transfers.
+
+Open **Render preview** to see the latest completed image and sample counts when Blender reports them. For a look before the first final frame, enable **Render → Quality → Early preview** before submitting. Nimbus renders small 1-sample and (above 8 samples) 8-sample drafts. These take extra GPU time. They are separate images, so compositing, transparency, noise and detail can differ from the final PNG. **Cancel and adjust** keeps completed frames and opens the settings for a new job. Pause the queue first if other jobs should wait.
+
+Small batches can travel in the same reply as the frame check. The Colab CLI saves command output in local session history, including draft JPEGs and up to 4 MiB of encoded inline archives per render attempt. Larger batches use normal downloads. Nimbus deletes remote frames only after the Mac acknowledges them during collection.
+
 Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_SIMULATE=1 python3 run.py`.
 
 - The GPU starts with the first job and turns off after the idle time in Preferences, at your unit limit, or with **Stop GPU**.

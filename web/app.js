@@ -15,6 +15,7 @@ function time(seconds) {
 const url = (j) => '/api/jobs/' + encodeURIComponent(j.id)
 const frame = (j, n) => url(j) + '/frames/' + n + '.png'
 const labels = {
+  queued: 'Waiting',
   preparing: 'Preparing',
   rendering: 'Rendering',
   finishing: 'Finishing',
@@ -582,6 +583,77 @@ function start() {
   put('#askmore', file ? 'Check the settings, then test 5 frames. The test shows the look, the time and the cost.' : 'Check five frames before rendering the whole scene.')
   put('#empty .pick', file ? 'Choose another file' : 'Choose file')
 }
+const sensors = { gpu: 'GPU', vram: 'VRAM', cpu: 'CPU', ram: 'RAM', disk: 'Disk' }
+for (const [key, label] of Object.entries(sensors)) {
+  const box = document.createElement('div')
+  box.id = 'meter-' + key
+  box.append(document.createElement('span'), label)
+  const meter = document.createElement('meter')
+  meter.max = 100
+  meter.setAttribute('aria-label', label)
+  box.append(meter)
+  $('#sensors').append(box)
+}
+let watching
+$('#watch').onclick = () => {
+  watching = state.jobs.find((j) => ['preparing', 'rendering'].includes(j.status))?.id
+  if (!watching) return
+  $('#live').showModal()
+  livePreview(state.jobs.find((j) => j.id === watching), state.performance || {})
+}
+$('#adjust').onclick = () => {
+  const job = state.jobs.find((j) => j.id === watching)
+  if (!job) return
+  confirmAction('Cancel this render?', 'Completed frames will be kept. The next queued job can start while you adjust settings.', 'Cancel and adjust', url(job) + '/cancel')
+  $('#yes').onclick = async () => {
+    if (await post(url(job) + '/cancel', {}, $('#confirm'))) {
+      $('#live').close()
+      inspector.edit(job)
+    }
+  }
+}
+function livePreview(job, perf) {
+  if (!job) return $('#live').close()
+  const running = ['preparing', 'rendering'].includes(job.status)
+  const img = $('#live img')
+  const draft = !job.latest && perf.jpeg
+  const src = job.latest || (draft && 'data:image/jpeg;base64,' + perf.jpeg)
+  if (src && img.getAttribute('src') !== src) img.src = src
+  img.hidden = !src
+  $('#liveWait').hidden = !!src
+  put('#liveWait', running ? (job.settings.preview ? 'Waiting for a draft…' : 'Waiting for the first completed frame…') : labels[job.status])
+  put('#liveCaption', draft ? 'Draft · ' + perf.draft + (perf.draft === 1 ? ' sample' : ' samples') :
+    job.latest ? 'Completed frame ' + Number(job.latest.split('/').pop().split('.')[0]) : job.name)
+  const p = perf.progress
+  put('#sample', running && p ? 'Frame ' + p.frame + (p.draft ? ' · Draft' : '') +
+    (p.total ? ' · Sample ' + p.current + ' / ' + p.total : ' · Rendering') : labels[job.status])
+  $('#adjust').hidden = !running || job.note === 'Stopping'
+}
+function monitor(data, active) {
+  const perf = data.performance || {}
+  const visible = active && active.status !== 'finishing' && data.mode === 'colab'
+  $('#monitor').hidden = !visible
+  if ($('#live').open) livePreview(data.jobs.find((j) => j.id === watching), active?.id === watching ? perf : {})
+  if (!visible) return
+  const age = perf.sampled && Math.max(0, Date.now() / 1000 - perf.sampled)
+  put('#age', age == null ? 'Waiting for readings…' : 'Updated ' + time(age) + ' ago')
+  const r = perf.resources || {}
+  const gib = (n) => (n / 2 ** 30).toFixed(1)
+  for (const key of Object.keys(sensors)) {
+    const box = '#meter-' + key
+    const used = r[key + '_used'], total = r[key + '_total']
+    const value = total ? 100 * used / total : r[key]
+    put(box + ' span', value == null ? '—' : total ? gib(used) + ' / ' + gib(total) + ' GiB' : Math.round(value) + '%')
+    $(box + ' meter').value = value ?? 0
+  }
+  put('#traffic', [
+    r.read_MBps != null && 'Blender disk read ' + fmt(r.read_MBps) + ' MB/s · write ' + fmt(r.write_MBps) + ' MB/s',
+    perf.upload_MBps != null && 'Upload ' + fmt(perf.upload_MBps) + ' MB/s',
+    perf.download_MBps != null && 'Last download ' + fmt(perf.download_MBps) + ' MB/s',
+    perf.receiving ? 'Receiving ' + perf.receiving : perf.batch && 'Last batch ' + perf.batch + (perf.batch === 1 ? ' frame' : ' frames') + (perf.inline ? ' inline' : ''),
+    perf.pending != null && perf.pending + ' waiting to transfer',
+  ].filter(Boolean).join(' · '))
+}
 function update(data) {
   state = data
   const { account: a, gpu: g, jobs, prefs } = data
@@ -599,6 +671,7 @@ function update(data) {
   $('#gpu').className = trouble ? 'bad' : g.state === 'off' ? '' : 'on'
   put('#balance', fmt(a.units) + ' units left' + (a.rate > 0 ? ' · ' + fmt(a.rate) + '/h' : ''))
   const active = jobs.find((j) => ['preparing', 'rendering', 'finishing'].includes(j.status))
+  monitor(data, active)
   const queued = jobs.filter((j) => j.status === 'queued')
   inspector.sync()
   const history = jobs

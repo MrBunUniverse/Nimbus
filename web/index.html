@@ -52,6 +52,14 @@
         Local server disconnected. Showing the last update. Reconnecting…
       </div>
       <div id="notes" role="status"></div>
+      <section id="monitor" hidden aria-label="Colab performance">
+        <div class="line">
+          <h3>Colab performance</h3><span id="age"></span>
+          <button id="watch">Render preview</button>
+        </div>
+        <div id="sensors"></div>
+        <div id="traffic"></div>
+      </section>
       <section id="empty" hidden>
         <div class="stack">
           <svg><use href="#cube" /></svg>
@@ -176,6 +184,12 @@
       <h2 id="question"></h2>
       <p id="reason"></p>
       <footer><button class="close">Go back</button><button id="yes"></button></footer>
+    </dialog>
+    <dialog id="live" aria-labelledby="liveTitle">
+      <div class="line"><h2 id="liveTitle">Render preview</h2><button class="close">Close</button></div>
+      <div class="canvas"><img hidden alt="Render preview" /><span id="liveWait"></span></div>
+      <div class="line"><strong id="liveCaption"></strong><span id="sample"></span></div>
+      <footer><button id="adjust">Cancel and adjust…</button></footer>
     </dialog>
     <dialog id="still" aria-label="Test frame">
       <img alt="Test frame" />

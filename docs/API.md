@@ -4,9 +4,17 @@ Local app: Python standard library server on http://127.0.0.1:8420, static page 
 The page polls `GET /api/state` once a second. Errors are `{"error": "plain sentence"}` with a 4xx/5xx status.
 
 ## GET /api/state
+
+During rendering, `performance` holds the latest Colab sample. It is empty when idle. All readings are optional.
+
+- `sampled` is the Mac receipt time in Unix seconds. `resources` includes `cpu` and `gpu` percentages, `ram_used`, `ram_total`, `vram_used`, `vram_total`, `disk_used` and `disk_total` in bytes. Linux Blender process disk rates are `read_MBps` and `write_MBps`.
+- `upload_MBps` and `download_MBps` are decimal MB/s for the latest completed file transfer. `pending` counts frames waiting behind the batch, `receiving` counts frames in transit, and `batch` and `inline` describe the previous delivery.
+- `progress` includes output `frame`, draft sample target `draft` (0 for final), and nullable sample counts `current` and `total`. Top-level performance fields `draft` and `jpeg` are the latest completed draft's sample target and base64 JPEG.
+
 ```json
 {
   "mode": "simulated",
+  "performance": {},
   "account": {"connected": true, "units": 781.8, "rate": 2.73, "other_sessions": 1},
   "gpu": {"state": "off", "type": null, "since": null, "note": ""},
   "prefs": {"reserve_units": 5, "idle_minutes": 5},
@@ -40,6 +48,8 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
 `engine` accepts `CYCLES` (default for legacy requests) or `EEVEE`. New scene metadata includes the default `engine`, Cycles `samples` and `eevee_samples`. The job's `samples` applies to the selected engine.
+
+`settings.preview` defaults to false. Enable it to render separate drafts before the first final frame. It does not invalidate existing output.
 
 null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).
 

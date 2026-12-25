@@ -81,6 +81,66 @@ class ColabJobs(unittest.TestCase):
         self.assertAlmostEqual(j["sec_per_frame"], .055, delta=.03)       # the fake Blender needs .05 s, however frames arrive
         self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
 
+    def test_inline_avoids_download_and_publishes_metrics(self):
+        j = self.go(frame_end=6)
+        self.until(lambda: j["frames_done"] > 0)
+        self.assertTrue(self.w.performance["inline"])
+        self.assertGreater(self.w.performance["resources"]["disk_total"], 0)
+        self.until(lambda: j["status"] == "done")
+        self.assertEqual(self.count("download"), 0)
+        self.assertEqual(self.f.state()["performance"], {})
+        self.off()
+
+    def test_bad_inline_reply_uses_existing_tar(self):
+        real = self.w._call
+        def damage(*args, **kwargs):
+            reply = real(*args, **kwargs)
+            if "archive" in reply: reply["archive"] = "truncated!"
+            return reply
+        self.w._call = damage
+        j = self.go(frame_end=3)
+        self.until(lambda: j["status"] == "done")
+        self.assertGreater(self.count("download"), 0)
+        self.assertEqual(self.f.missing(j), [])
+        self.off()
+
+    def test_truncated_inline_output_retries_without_images(self):
+        real = self.w._exec
+        truncated = []
+        def cut(code, *args):
+            rc, text = real(code, *args)
+            if '"archive"' in text and not truncated:
+                truncated.append(True)
+                return 0, text[:20]
+            return rc, text
+        self.w._exec = cut
+        j = self.go(frame_end=2)
+        self.until(lambda: j["status"] == "done")
+        self.assertTrue(truncated)
+        self.assertGreater(self.count("download"), 0)
+        self.assertFalse(self.f.missing(j))
+        self.off()
+
+    def test_bad_draft_is_skipped(self):
+        tmp = os.path.join(remote.OUT, "tmp")
+        os.makedirs(tmp)
+        draft = os.path.join(tmp, "draft-1.png")
+        with open(draft, "wb") as f: f.write(b"bad")
+        self.assertEqual(remote.status(0), {})
+        self.assertFalse(os.path.exists(draft))
+
+    def test_batch_limits_and_acknowledgement(self):
+        for speed, limit in ((1, 30), (10, 60), (100, 96)):
+            self.w.performance = {"download_MBps": speed}
+            self.assertEqual(self.w._batch_limit(), limit * 1_000_000)
+        os.makedirs(remote.OUT)
+        for n in (1, 2, 3):
+            with open(os.path.join(remote.OUT, f"{n:05d}.png"), "wb") as f: f.write(b"x" * 100_000)
+        first = remote.collect([], most=200_000)
+        self.assertEqual((first["frames"], first["pending"]), ([1, 2], 1))
+        self.assertNotIn("archive", first)
+        self.assertEqual(remote.collect([1], most=100_000)["frames"], [2])
+
     def test_disconnect_after_install_reuses_gpu(self):
         real = self.w._exec
         installs = []

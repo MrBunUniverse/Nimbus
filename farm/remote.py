@@ -1,5 +1,5 @@
 """Runs on the Colab machine, inside its Python kernel. Starts Blender, hands over finished frames, and turns the machine off if the Mac goes quiet."""
-import json, os, subprocess, tarfile, threading, time
+import base64, io, json, os, shutil, subprocess, tarfile, threading, time
 
 ROOT = "/content/farm"
 OUT = os.path.join(ROOT, "out")
@@ -71,7 +71,11 @@ def stop():
 
 
 def start(spec):
-    global process
+    global process, io_sample
+    try:
+        import psutil
+        psutil.cpu_percent()  # baseline for the first reading
+    except (ImportError, OSError, RuntimeError, AttributeError): pass
     stop(); subprocess.run(["rm", "-rf", OUT]); os.makedirs(OUT)
     with open(os.path.join(ROOT, "job.json"), "w") as f: json.dump(spec, f)
     # scripts inside the .blend stay off, like on the Mac
@@ -82,6 +86,7 @@ def start(spec):
                 "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT])
     with open(os.path.join(ROOT, "log.txt"), "w") as log:
         process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+    io_sample = (time.monotonic(), 0, 0)
     return {}
 
 
@@ -91,21 +96,97 @@ def _error():
     return (said or lines or ["no message"])[-1][-250:]
 
 
-def collect(saved, wait=10, most=30e6):
+def disk_rates():
+    """Blender storage I/O between samples, excluding reads served by cache."""
+    global io_sample
+    if not process or process.poll() is not None: return {}
+    try:
+        with open(f"/proc/{process.pid}/io") as f:
+            counters = dict(line.split() for line in f)
+        now = time.monotonic()
+        read, written = int(counters["read_bytes:"]), int(counters["write_bytes:"])
+        before, old_read, old_written = io_sample
+        io_sample = now, read, written
+        elapsed = max(.001, now - before)
+        return {"read_MBps": (read - old_read) / elapsed / 1e6, "write_MBps": (written - old_written) / elapsed / 1e6}
+    except (OSError, ValueError, KeyError): return {}
+
+
+def metrics():
+    """Best effort. A missing sensor must never block frame delivery."""
+    result = disk_rates()
+    try:
+        import psutil
+        mem = psutil.virtual_memory()
+        result.update(cpu=psutil.cpu_percent(), ram_used=mem.total - mem.available, ram_total=mem.total)
+    except (ImportError, OSError, RuntimeError, AttributeError): pass
+    try:
+        disk = shutil.disk_usage(ROOT)
+        result.update(disk_used=disk.used, disk_total=disk.total)
+    except OSError: pass
+    try:
+        line = subprocess.check_output(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
+                                        "--format=csv,noheader,nounits"], text=True, timeout=1,
+                                       stderr=subprocess.DEVNULL).splitlines()[0]
+        gpu, used, total = map(int, line.split(","))
+        result.update(gpu=gpu, vram_used=used * 2**20, vram_total=total * 2**20)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError): pass
+    return result
+
+
+def status(after):
+    result = {}
+    tmp = os.path.join(OUT, "tmp")
+    try:
+        with open(os.path.join(tmp, "progress.json")) as f: result["progress"] = json.load(f)
+    except (OSError, ValueError): pass
+    for level in (8, 1):
+        path = os.path.join(tmp, f"draft-{level}.png")
+        if level <= after or not os.path.isfile(path): continue
+        try:
+            from PIL import Image
+            with Image.open(path) as image:
+                image.thumbnail((640, 640))
+                for quality in (80, 55, 30):
+                    data = io.BytesIO()
+                    image.convert("RGB").save(data, "JPEG", quality=quality)
+                    if data.tell() <= 48_000:
+                        result.update(draft=level, jpeg=base64.b64encode(data.getvalue()).decode())
+                        return result
+                    image.thumbnail((400, 400))
+        except (ImportError, OSError, ValueError): pass
+        # An unusable thumbnail should not wake every subsequent collect call.
+        try: os.remove(path)
+        except OSError: pass
+    return result
+
+
+def collect(saved, wait=4, most=30_000_000, after=0, inline=True):
     """Drop frames the Mac has saved, wait for new ones, and pack them into batch.tar."""
     for n in saved:
         try: os.remove(os.path.join(OUT, f"{n:05d}.png"))
         except FileNotFoundError: pass
+    if not inline: after = 8
     end = time.monotonic() + wait
     while True:
         code = process.poll() if process else 1      # before listing, so a frame finished just now is not missed
         frames = sorted(int(x[:-4]) for x in os.listdir(OUT) if x.endswith(".png"))
         if frames or code is not None or time.monotonic() > end: break
+        if any(level > after and os.path.isfile(os.path.join(OUT, "tmp", f"draft-{level}.png")) for level in (1, 8)): break
         time.sleep(.3)
+    sample = metrics()
+    live = status(after)
+    if not frames:
+        return {**live, "frames": [], "code": code, "error": _error() if code else "", "metrics": sample, "pending": 0}
     packed, size = [], 0
     with tarfile.open(os.path.join(ROOT, "batch.tar"), "w") as t:
         for n in frames:
             p = os.path.join(OUT, f"{n:05d}.png"); size += os.path.getsize(p)
-            if packed and size > most: break
+            if len(packed) >= 512 or (packed and size > most): break
             t.add(p, f"{n:05d}.png"); packed.append(n)
-    return {"frames": packed, "code": code, "error": _error() if code else ""}
+    # Small batches fit in the kernel reply, avoiding a second CLI round trip.
+    archive = os.path.join(ROOT, "batch.tar")
+    if inline and os.path.getsize(archive) <= 192 * 1024:
+        with open(archive, "rb") as f: live["archive"] = base64.b64encode(f.read()).decode()
+    return {**live, "frames": packed, "code": code, "error": _error() if code else "",
+            "metrics": sample, "pending": len(frames) - len(packed)}

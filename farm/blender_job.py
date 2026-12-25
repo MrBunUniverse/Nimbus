@@ -1,5 +1,5 @@
 """Runs inside Blender on the Colab machine: applies a job's settings and renders its frames. Never run it on the Mac."""
-import json, os, sys
+import json, os, re, sys, time
 
 
 def prepare(s, spec):
@@ -31,6 +31,54 @@ def use_gpu(bpy, s):
     s.cycles.device = "GPU"
 
 
+def render_frames(bpy, s, spec, at, out):
+    tmp = os.path.join(out, "tmp")
+    os.makedirs(tmp)
+    part = os.path.join(tmp, "frame.png")
+    progress = os.path.join(tmp, "progress.json")
+    last = 0
+
+    def report(current=None, total=None):
+        with open(progress + ".part", "w") as f:
+            json.dump(dict(frame=n, draft=draft, current=current, total=total), f)
+        os.replace(progress + ".part", progress)
+
+    def stats(message, *_):
+        nonlocal last
+        match = re.search(r"(?:Sample|Rendering) (\d+)\s*/\s*(\d+)", str(message))
+        if match and (match[1] == match[2] or time.monotonic() - last >= .4):
+            last = time.monotonic()
+            report(*map(int, match.groups()))
+
+    bpy.app.handlers.render_stats.append(stats)
+    try:
+        for n in spec["frames"]:
+            x = at(n); s.frame_set(int(x), subframe=x - int(x))
+            r = s.render
+            r.filepath = part
+            target, key = (s.cycles, "samples") if r.engine == "CYCLES" else (s.eevee, "taa_render_samples")
+            samples, pct = getattr(target, key), r.resolution_percentage
+            if n == spec["frames"][0] and spec.get("preview"):
+                # Never publish a draft as a numbered output or change final quality.
+                try:
+                    r.resolution_percentage = min(pct, max(1, 64000 // max(r.resolution_x, r.resolution_y)))
+                    for draft in (1, 8):
+                        if draft >= samples and draft != 1: break
+                        setattr(target, key, draft)
+                        report()
+                        bpy.ops.render.render(write_still=True)
+                        os.replace(part, os.path.join(tmp, f"draft-{draft}.png"))
+                finally:
+                    r.resolution_percentage = pct
+                    setattr(target, key, samples)
+            draft = 0
+            report()
+            bpy.ops.render.render(write_still=True)
+            os.replace(part, os.path.join(out, f"{n:05d}.png"))
+    finally:
+        bpy.app.handlers.render_stats.remove(stats)
+
+
 def main():
     import bpy
     job, out = sys.argv[-2:]
@@ -42,12 +90,7 @@ def main():
         gpu.init()
         if "NVIDIA" not in gpu.platform.vendor_get().upper():
             sys.exit("Error: EEVEE could not use the NVIDIA GPU. Try Cycles.")
-    os.makedirs(os.path.join(out, "tmp"))
-    for n in spec["frames"]:
-        x = at(n); s.frame_set(int(x), subframe=x - int(x))
-        part = os.path.join(out, "tmp", "frame.png"); s.render.filepath = part
-        bpy.ops.render.render(write_still=True)
-        os.replace(part, os.path.join(out, f"{n:05d}.png"))      # appears only when complete
+    render_frames(bpy, s, spec, at, out)
 
 
 if __name__ == "__main__": main()

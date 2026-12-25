@@ -1,5 +1,5 @@
 """The real GPU: drives one Google Colab session through Google's `colab` command. Only ever stops the session it made."""
-import json, os, re, shutil, subprocess, tarfile, tempfile, time
+import base64, io, json, os, re, shutil, subprocess, tarfile, tempfile, time
 
 from .worker import GpuLost, NoGpu, WorkerError
 
@@ -10,10 +10,15 @@ OFFLINE = 480       # give up on a silent connection a little before that
 PNG = (b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82")
 
 
+class IncompleteReply(WorkerError):
+    """Kernel output was truncated."""
+
+
 class Colab:
     mode = "colab"
 
     def __init__(self, cli=None, name=NAME, pause=5):
+        self.performance = {}
         self.cli = cli or shutil.which("colab") or os.path.expanduser("~/.local/bin/colab")
         self.name, self.pause = name, pause
         self.clean = False          # a session left by a crash has been dealt with
@@ -59,7 +64,11 @@ class Colab:
         """Run a function of remote.py in the session and return its answer."""
         rc, text = self._exec(f"import sys, json\nif '/content/farm' not in sys.path: sys.path.insert(0, '/content/farm')\nimport remote\nremote.beat({max(QUIET, idle)})\nprint('FARM ' + json.dumps(remote.{code}))\n", idle, stop)
         for line in text.splitlines():
-            if line.startswith("FARM ") and not rc: self.beaten = time.time(); return json.loads(line[5:])
+            if line.startswith("FARM ") and not rc:
+                try: result = json.loads(line[5:])
+                except ValueError as e: raise IncompleteReply("Colab sent an incomplete reply.") from e
+                self.beaten = time.time()
+                return result
         raise WorkerError(f"Colab did not run a command: {(text.strip().splitlines() or ['no answer'])[-1][-200:]}")
 
     def _upload(self, path, name, stop):
@@ -115,8 +124,17 @@ class Colab:
         else: raise WorkerError("Colab still lists it as running.")
         self.clean, self.endpoint, self.uploaded = True, None, set()
 
+    def _batch_limit(self):
+        # Target about six seconds of transfer when a backlog develops.
+        speed = self.performance.get("download_MBps")
+        if not speed: return 30_000_000
+        return int(max(30, min(96, speed * 6))) * 1_000_000
+
     def render(self, job, blend, todo, out, stop):
         """Yield each frame number once its complete PNG is in `out`, and None while waiting."""
+        self.performance = {}
+        # The CLI retains exec output locally. Bound image data in its history.
+        inline_budget = 4 * 1024**2
         seen = time.time(); saved = []; left = set(todo); name = os.path.basename(blend); s = job["settings"]; started = False
         while left:
             if stop.is_set():
@@ -125,13 +143,38 @@ class Colab:
                 return
             try:
                 if name not in self.uploaded:
-                    self.say(2); self._call("beat(3600)"); self._upload(blend, "farm/" + name, stop); self.uploaded.add(name)
+                    self.say(2); self._call("beat(3600)")
+                    begin = time.monotonic()
+                    self._upload(blend, "farm/" + name, stop)
+                    self.performance = {"upload_MBps": os.path.getsize(blend) / 1e6 / max(.001, time.monotonic() - begin)}
+                    self.uploaded.add(name)
                 if not started:
                     self.say(3)
-                    spec = {"engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
+                    spec = {"preview": s.get("preview", False) and not job.get("frames_done"), "engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
                     self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
-                got = self._call(f"collect({saved!r})", idle=40, stop=stop)     # the command can hang on a dropped connection
-                saved = self._fetch(got["frames"], left, out, stop) if got["frames"] else []
+                inline = inline_budget >= 256 * 1024
+                after = self.performance.get("draft", 0)
+                try:
+                    got = self._call(f"collect({saved!r}, most={self._batch_limit()}, after={after}, inline={inline})", idle=40, stop=stop)
+                except IncompleteReply:
+                    if not inline or stop.is_set(): raise
+                    # Some kernels truncate large outputs. Unacknowledged frames remain on Colab.
+                    inline_budget = 0
+                    yield None
+                    continue
+                inline_budget -= len(got.get("archive", ""))
+                self.performance = {**self.performance, **{k: got[k] for k in ("draft", "jpeg", "progress") if k in got},
+                                    "resources": got.get("metrics", {}), "sampled": time.time(),
+                                    "pending": got.get("pending", 0), "receiving": len(got["frames"])}
+                saved = []
+                if got["frames"]:
+                    try:
+                        saved = self._fetch(got["frames"], left, out, stop, got.get("archive"))
+                    except (WorkerError, ValueError):
+                        if not got.get("archive"): raise
+                        inline_budget = 0
+                        saved = self._fetch(got["frames"], left, out, stop)
+                    finally: self.performance = {**self.performance, "receiving": 0}
                 seen = time.time()
             except WorkerError as e:
                 if stop.is_set(): continue
@@ -147,15 +190,22 @@ class Colab:
                     return
                 yield None
 
-    def _fetch(self, frames, left, out, stop):
+    def _fetch(self, frames, left, out, stop, archive=None):
         """Download batch.tar and keep only whole pictures this job asked for."""
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             path = os.path.join(tmp, "batch.tar")
-            rc, text = self._run("download", "-s", self.name, "/content/farm/batch.tar", path, timeout=600, stop=stop)
-            if rc: raise WorkerError(f"The download from Colab failed: {text.strip()[-200:]}")
+            if archive:
+                source = io.BytesIO(base64.b64decode(archive, validate=True))
+            else:
+                begin = time.monotonic()
+                rc, text = self._run("download", "-s", self.name, "/content/farm/batch.tar", path, timeout=600, stop=stop)
+                if rc: raise WorkerError(f"The download from Colab failed: {text.strip()[-200:]}")
+                source = None
+                speed = os.path.getsize(path) / 1e6 / max(.001, time.monotonic() - begin)
+                self.performance = {**self.performance, "download_MBps": speed}
             good = []
             try:
-                with tarfile.open(path) as t:
+                with tarfile.open(path, fileobj=source) as t:
                     for n in frames:
                         info = t.getmember(f"{n:05d}.png"); data = t.extractfile(info).read()
                         if n not in left or not (data.startswith(PNG[0]) and data.endswith(PNG[1])): continue
@@ -165,4 +215,5 @@ class Colab:
                         os.replace(part, os.path.join(out, f"{n:05d}.png")); good.append(n)
             except (tarfile.TarError, KeyError, EOFError) as e: raise WorkerError(f"A download from Colab was damaged: {e}")
         if not good: raise WorkerError("A download from Colab had no whole frames.")
+        self.performance = {**self.performance, "inline": bool(archive), "batch": len(good)}
         return good

@@ -56,6 +56,8 @@ function basics(scene, gpus) {
         options: [{ value: 'CYCLES', label: 'Cycles' }, { value: 'EEVEE', label: 'EEVEE' }] },
       { id: 'eevee_samples', label: 'Samples', type: 'int', min: 1, value: scene.eevee_samples ?? 64 },
       { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
+      { id: 'preview', label: 'Early preview', type: 'bool', value: false,
+        help: 'Render small 1 and 8 sample drafts before the first frame when possible. Adds render time and uses extra units.' },
     ]),
     group('export', 'Video', [
       {

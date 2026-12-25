@@ -54,7 +54,7 @@ def clean_settings(s, scene, controls=()):
     if h and h % 2: raise BadRequest("Height must be an even number.")
     engine = s.get("engine", "CYCLES")
     if engine not in ("CYCLES", "EEVEE"): raise BadRequest("Choose Cycles or EEVEE.")
-    return {"engine": engine, "gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
+    return {"engine": engine, "preview": s.get("preview") is True, "gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
             "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
             "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}
 
@@ -68,6 +68,7 @@ def differences(s, scene, controls):
     if engine == "EEVEE": scene = {**scene, "samples": scene.get("eevee_samples", "As saved")}
     if s["height"]: out.append(["Resolution", f"{scene['height']}p", f"{s['height']}p"])
     out += [[label, scene[k], s[k]] for k, label in (("samples", "Samples"), ("fps", "FPS"), ("frame_start", "First frame"), ("frame_end", "Last frame")) if s[k] is not None and s[k] != scene[k]]
+    if s.get("preview"): out.append(["Early preview", "Off", "On"])
     if not s["video"]: out.append(["Make video", "On", "Off"])
     def say(d, v):
         if d["type"] == "bool": return "On" if v else "Off"
@@ -114,6 +115,7 @@ class Farm:
         self.running = s.get("queue_running", True)
         for j in self.jobs:
             j["settings"].setdefault("engine", "CYCLES")
+            j["settings"].setdefault("preview", False)
             if j["status"] in ACTIVE:       # the app closed mid-job: never start paid work again by itself
                 j.update(status="queued", note="Interrupted. Resume the queue to continue."); self.running = False
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -157,7 +159,8 @@ class Farm:
                 v["units_left_est"] = round(v["eta_s"] * rate / 3600, 2) if v["eta_s"] is not None and rate else None
                 v["units_used"] = round(j["units_used"], 2)
                 jobs.append(v)
-            return {"mode": self.worker.mode, "account": self.account, "gpu": dict(self.gpu), "prefs": self.prefs, "gpus": GPUS,
+            perf = getattr(self.worker, "performance", {}) if self.gpu["state"] == "busy" else {}
+            return {"performance": perf, "mode": self.worker.mode, "account": self.account, "gpu": dict(self.gpu), "prefs": self.prefs, "gpus": GPUS,
                     "disk_free_gb": round(self.disk_gb(), 1), "queue_running": self.running, "jobs": json.loads(json.dumps(jobs))}
 
     # ---------- actions ----------
@@ -235,10 +238,10 @@ class Farm:
                 if st != "queued": raise BadRequest("This job has already started, so it cannot be changed.")
                 f = self.files.get(j["file_id"])
                 if not f: raise BadRequest("Add the Blender file again.")
-                new = self._plan(f, j["kind"], d.get("settings")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video")}
+                new = self._plan(f, j["kind"], d.get("settings")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview")}
                 if look(new["settings"]) != look(j["settings"]):      # never mix frames with different settings in one folder
                     j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"]))
-                if new["settings"] != j["settings"]: j.update(sec_per_frame=None)
+                if look(new["settings"]) != look(j["settings"]) or new["settings"]["gpu"] != j["settings"]["gpu"]: j.update(sec_per_frame=None)
                 j.update(new, note="", wait=False); self.retry_at = 0
             elif action == "reveal":
                 if not os.path.isdir(self.out(j)): raise BadRequest("This job has no files yet.")
