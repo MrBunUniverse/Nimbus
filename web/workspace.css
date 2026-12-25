@@ -150,6 +150,9 @@ main > * { flex: none; }
 #actions { padding-top: 10px; gap: 6px 12px; }
 #actions .primary { order: 1; width: auto; height: auto; min-height: 32px; margin-left: auto; padding-block: 5px; white-space: normal; }
 #actions .more:not(.primary) { margin-left: 0; }
+/* real buttons, not text links; cancel is red and sits apart */
+#actions button:not(.primary, .more) { margin: 0; padding: 0 14px; min-height: 36px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); font-weight: 600; }
+#actions button.danger:not(.primary) { margin-left: auto; border-color: var(--red); background: transparent; color: var(--red); }
 /* one filled button at a time: the one that matches the settings on screen */
 .inspecting:not(.settled) #actions .primary, .settled #settings footer .primary { background: var(--fill); color: var(--ink); }
 #monitor { margin: 0 var(--pad) var(--pad); padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
