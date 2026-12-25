@@ -335,6 +335,7 @@ function actions(parent, j) {
   } else if (!past(j)) {
     if (hero && j.status !== 'finishing')
       button(parent, 'Cancel and adjust…', () => adjust(j))
+    if (hero) button(parent, 'Open frames folder', act('reveal'))
     button(parent, 'Cancel', () =>
       confirmAction(
         'Cancel “' + j.name + '”?',
@@ -355,8 +356,8 @@ function actions(parent, j) {
     if (hero) button(parent, 'Use these settings', () => inspector.edit(j))
     else items.push(['Edit settings', () => inspector.edit(j)])
     if (j.output_dir) {
-      if (main) items.push(['Show in Finder', act('reveal')])
-      else button(parent, 'Show in Finder', act('reveal'))
+      if (hero) button(parent, 'Open frames folder', act('reveal'))
+      else items.push(['Open frames folder', act('reveal')])
     }
     items.push(['Rename…', () => rename(j)])
     items.push([
@@ -387,7 +388,7 @@ function spec(j) {
     .map((value) => value.replaceAll(' ', '\u00a0'))
     .join('\u00a0· ')
 }
-const clock = (date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+const clock = (date) => date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 function day(date) {
   const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
   const away = Math.round((start(date) - start(new Date())) / 864e5)

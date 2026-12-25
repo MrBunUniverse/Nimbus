@@ -82,6 +82,11 @@ class ColabJobs(unittest.TestCase):
         self.assertAlmostEqual(j["sec_per_frame"], .055, delta=.03)       # the fake Blender needs .05 s, however frames arrive
         self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
 
+    def test_gpu_load_is_averaged_over_the_frame(self):
+        remote.gpu_samples[:] = [(90, 2000, 15000), (100, 3000, 15000), (0, 1000, 15000)]
+        got = remote.metrics()
+        self.assertEqual((got["gpu"], got["vram_used"]), (63, 3000 * 2**20))
+
     def test_inline_avoids_download_and_publishes_metrics(self):
         j = self.go(frame_end=6)
         self.until(lambda: j["frames_done"] > 0)
