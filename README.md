@@ -2,9 +2,9 @@
 
 A local web page that queues Blender renders for a Google Colab GPU. Frames are saved on this Mac.
 
-Drop a packed .blend into Nimbus. Under Render → Quality, choose Cycles or EEVEE and test five frames. Switch engines and test again to compare the same scene. Each job keeps its engine. New uploads start with the saved engine when supported. Older uploads default to Cycles.
+Drop a packed .blend into Nimbus. Under Render → Quality, choose Cycles, EEVEE or Workbench and test five frames. Switch engines and test again to compare the same scene. Each job keeps its engine. New uploads start with the saved engine when supported. Older uploads default to Cycles.
 
-EEVEE uses headless OpenGL. On first use per session, Nimbus extracts the matching NVIDIA graphics package under /content/farm/gl on Colab. The first frame can take over a minute. If compatible libraries are unavailable, try Cycles.
+Cycles denoises on the GPU unless you turn that off. EEVEE and Workbench use headless OpenGL. On first use per session, Nimbus extracts the matching NVIDIA graphics package under /content/farm/gl on Colab. The first frame can take over a minute. If compatible libraries are unavailable, try Cycles.
 
 During a render, **Colab performance** shows GPU and CPU load, memory and disk use, Blender disk activity, and transfer information. Readings arrive with frame checks, typically every few seconds. A slow transfer can delay the next reading. Upload and download rates are averages for completed file transfers.
 
