@@ -4,6 +4,7 @@ import json, os, sys, tempfile, threading, time, unittest
 import farm.jobs as jobs
 from farm import remote
 from farm.colab import Colab
+from farm.worker import NoGpu, WorkerError
 from farm.jobs import Farm
 
 BLENDER = """#!{python}
@@ -197,6 +198,18 @@ class ColabJobs(unittest.TestCase):
         def run(cmd, *a, **k): return (1, "Session 'renderfarm' not found.") if self.w.sessions.get("vm-1") == "?" and cmd in ("exec", "download") else real(cmd, *a, **k)
         self.w._run = run; self.w.sessions["vm-1"] = "?"
         self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 2); self.off()
+
+    def test_unrelated_cpu_during_gpu_shortage(self):
+        for name, hardware, error in (("other", "CPU", NoGpu), ("renderfarm", "CPU", WorkerError),
+                                      ("other", "L4", WorkerError), ("other", "unknown", WorkerError)):
+            worker = Colab("colab")
+            worker.clean = True
+            replies = iter([(0, "No active sessions"), (1, "HTTP 503"),
+                            (0, f"[{name}] vm | Hardware: {hardware} | Shape: Standard")])
+            worker._run = lambda *a, **kw: next(replies)
+            with self.assertRaises(error) as caught:
+                worker.open("L4", 1, threading.Event())
+            self.assertIs(type(caught.exception), error)
 
     def test_no_balance_no_spending(self):
         self.w.offline = 1; j = self.go(); self.until(lambda: "how many units" in j["note"]); self.assertEqual(self.w.made, 0)

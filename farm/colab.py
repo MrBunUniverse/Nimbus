@@ -46,11 +46,15 @@ class Colab:
                     if a[0] == "exec" and "Connection was lost." in text(): why = "The connection to Colab was lost."
             p.kill(); p.wait(); return 1, why
 
-    def _sessions(self):
+    def _sessions(self, *, skip_cpu=False):
         """{endpoint: name} of everything running on the account. Raises when Colab cannot be asked."""
         code, text = self._run("sessions")
         found = {m[2]: m[1] for m in re.finditer(r"^\[(.+?)\] (\S+) \| Hardware", text, re.M)}
         if code or not (found or "No active sessions" in text): raise WorkerError("Colab did not answer.")
+        if skip_cpu:
+            for match in re.finditer(r"^\[.+?\] (\S+) \| Hardware: CPU(?: \||$)", text, re.M):
+                if found.get(match[1]) != self.name:
+                    found.pop(match[1], None)
         return found
 
     def _ours(self, sessions): return [e for e, n in sessions.items() if n == self.name or e == self.endpoint]
@@ -93,7 +97,7 @@ class Colab:
         before = self._sessions()
         code, text = self._run("new", "-s", self.name, "--gpu", gpu, timeout=600)
         if code or "READY" not in text:
-            if set(self._sessions()) - set(before): raise WorkerError("Colab may have started a GPU this page cannot see. Check Manage sessions in Colab.")
+            if set(self._sessions(skip_cpu=True)) - set(before): raise WorkerError("Colab may have started a GPU this page cannot see. Check Manage sessions in Colab.")
             if re.search(r"HTTP 50\d", text): raise NoGpu(f"Colab has no {gpu} free right now.")
             if "Allocation refused" in text: raise WorkerError("Colab refused the GPU: too many sessions are open, or your account reached a temporary limit.")
             if "rejected accelerator" in text: raise WorkerError(f"Your Colab account cannot use {gpu}.")
