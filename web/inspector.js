@@ -52,6 +52,9 @@ function basics(scene, gpus) {
           help: g.blurb,
         })),
       },
+      { id: 'engine', label: 'Engine', type: 'enum', value: scene.engine || 'CYCLES',
+        options: [{ value: 'CYCLES', label: 'Cycles' }, { value: 'EEVEE', label: 'EEVEE' }] },
+      { id: 'eevee_samples', label: 'Samples', type: 'int', min: 1, value: scene.eevee_samples ?? 64 },
       { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
     ]),
     group('export', 'Video', [
@@ -164,11 +167,18 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     scroll.scrollTop = Math.min(scroll.scrollTop, $('#filters').offsetTop)
   }
 
-  function settings() {
+  function active(id) {
+    return rows.get('engine').value === 'EEVEE'
+      ? id !== 'samples' && !id.startsWith('cycles/') && !id.startsWith('curves/')
+      : id !== 'eevee_samples'
+  }
+  function settings(forDraft = false) {
     const out = { changes: Object.create(null) }
     for (const r of rows.values()) {
       const { id, value } = r.c
-      if (r.basic) out[id] = ['samples', 'fps'].includes(id) && r.value === value ? null : r.value
+      if (!forDraft && !active(id)) continue
+      if (!forDraft && id === 'eevee_samples') out.samples = r.value === value && file.scene.eevee_samples != null ? null : r.value
+      else if (r.basic) out[id] = ['samples', 'fps'].includes(id) && r.value === value ? null : r.value
       else if (r.value !== value) out.changes[id] = r.value
     }
     return out
@@ -182,7 +192,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     return {
       width: value('height') ? Math.round((h * width) / height / 2) * 2 : width,
       height: h,
-      samples: value('samples') ?? samples,
+      samples: value('engine') === 'EEVEE' ? value('eevee_samples') : value('samples') ?? samples,
       fps: rate,
       frames: Math.max(1, Math.round(((value('frame_end') - value('frame_start') + 1) * rate) / fps)),
     }
@@ -218,17 +228,17 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         let match = false,
           said = ''
         for (const r of section.rows) {
-          const changed = r.value !== r.c.value
+          const changed = active(r.c.id) && r.value !== r.c.value
           if (changed) count++
           const editing = r.input.type === 'number' && document.activeElement === r.input
-          const hit = allowed && (!only || changed || editing) && (!term || r.text.includes(term))
+          const hit = active(r.c.id) && allowed && (!only || changed || editing) && (!term || r.text.includes(term))
           match ||= hit
           r.row.hidden = !hit && !r.disclosure
           r.reset.hidden = !changed
           r.row.classList.toggle('modified', changed)
           const why = reason(r.c)
-          r.input.disabled = !!why
-          if (r.slider) r.slider.disabled = !!why
+          r.input.disabled = !active(r.c.id) || !!why
+          if (r.slider) r.slider.disabled = !active(r.c.id) || !!why
           // say a reason once per run of rows, keep it as a tooltip on the others
           const note = why === said && hit ? '' : why
           if (hit) said = why
@@ -281,7 +291,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   // Edits to a waiting job belong to that job, not to the file's own draft
   function keep() {
-    if (!editing) save('file:' + file.file_id, settings())
+    if (!editing) save('file:' + file.file_id, settings(true))
   }
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
@@ -451,7 +461,11 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         if (!fold && s.label && s.label !== g.label) make('h4', section.node, '', s.label)
         section.rows = s.items.map((c, i) => {
           if (fold && i === 1) section.body = make('div', section.node, 'nested')
-          const initial = basic ? draft?.[c.id] : draft?.changes?.[c.id]
+          let initial = basic ? draft?.[c.id] : draft?.changes?.[c.id]
+          if (draft?.engine === 'EEVEE' && !('eevee_samples' in draft)) {
+            if (c.id === 'eevee_samples') initial = draft.samples
+            if (c.id === 'samples') initial = null
+          }
           return control(c, section.body || section.node, group, section, initial, fold && i === 0)
         })
         return section
@@ -486,7 +500,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     }
   }
   scroll.onscroll = hideTip
-  const draft = () => file && { file, values: settings(), name }
+  const draft = () => file && { file, values: settings(true), name }
   function back(old) {
     editing = null
     name = old?.name
@@ -499,7 +513,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     display(false, false)
     changed()
   }
-  const changedRows = () => [...rows.values()].filter((r) => r.value !== r.c.value)
+  const changedRows = () => [...rows.values()].filter((r) => active(r.c.id) && r.value !== r.c.value)
   const leave = () => back(editing.before)
   // A new file: offer to bring over what was changed in the last one
   function add(data) {
@@ -538,7 +552,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       if (j.status === 'queued') editing = { id: j.id, name: j.name, before }
       else name = j.name
     }
-    if ((await restore(j.file_id, j.settings, true, start)) && !editing && had && JSON.stringify(before.values) !== JSON.stringify(settings()))
+    if ((await restore(j.file_id, j.settings, true, start)) && !editing && had && JSON.stringify(before.values) !== JSON.stringify(settings(true)))
       toast('Your settings were replaced.', () => back(before))
   }
   search.oninput = () => {
@@ -598,7 +612,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     matches: (j) =>
       file?.file_id === j.file_id &&
       [...rows.values()].every(
-        ({ basic, c, value }) => ((basic ? j.settings : j.settings.changes)?.[c.id] ?? c.value) === value,
+        ({ basic, c, value }) => !active(c.id) ||
+          ((basic ? j.settings : j.settings.changes)?.[c.id === 'eevee_samples' ? 'samples' : c.id] ?? c.value) === value,
       ),
     sync() {
       if (started) return

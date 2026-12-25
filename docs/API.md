@@ -1,4 +1,4 @@
-# Render Farm API
+# Nimbus API
 
 Local app: Python standard library server on http://127.0.0.1:8420, static page from `web/`. No build step.
 The page polls `GET /api/state` once a second. Errors are `{"error": "plain sentence"}` with a 4xx/5xx status.
@@ -24,7 +24,7 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
 {
   "id": "a1b2c3", "name": "FibeMini v13", "file": "FibeMini_v13.blend", "file_id": "f1", "kind": "full",
   "status": "rendering", "note": "Rendering frame 412",
-  "settings": {"gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 1945,
+  "settings": {"engine": "CYCLES", "gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 1945,
                "changes": {"cycles/max_bounces": 8, "view/look": "Medium Contrast"}, "video": true},
   "width": 1920, "height": 1080,
   "frames_total": 1945, "frames_done": 412, "sec_per_frame": 4.9, "eta_s": 7511,
@@ -39,6 +39,8 @@ The page polls `GET /api/state` once a second. Errors are `{"error": "plain sent
 `wait` is true while Colab has no free GPU. `step` while `preparing`: 0 getting a GPU, 1 installing Blender, 2 uploading, 3 loading the scene.
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
+`engine` accepts `CYCLES` (default for legacy requests) or `EEVEE`. New scene metadata includes the default `engine`, Cycles `samples` and `eevee_samples`. The job's `samples` applies to the selected engine.
+
 null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).
 
 ## Actions (JSON body, all return the new state unless noted)

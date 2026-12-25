@@ -81,6 +81,21 @@ class ColabJobs(unittest.TestCase):
         self.assertAlmostEqual(j["sec_per_frame"], .055, delta=.03)       # the fake Blender needs .05 s, however frames arrive
         self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
 
+    def test_disconnect_after_install_reuses_gpu(self):
+        real = self.w._exec
+        installs = []
+        def disconnect(code, *args):
+            result = real(code, *args)
+            if "remote.install()" in code:
+                installs.append(code)
+                if len(installs) == 1: return 1, "The connection to Colab was lost."
+            return result
+        self.w._exec = disconnect
+        j = self.go(frame_end=1)
+        self.until(lambda: j["status"] == "done")
+        self.assertEqual((len(installs), self.w.made), (2, 1))
+        self.off()
+
     def test_dropped_connection_goes_on(self):
         self.w.drop = 3; j = self.go(); self.until(lambda: j["status"] == "done"); self.assertEqual(self.w.made, 1); self.off()
 

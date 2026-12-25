@@ -36,9 +36,33 @@ class Queue(Base):
         self.assertEqual((j["width"], j["height"]), (1920, 1080))
 
     def test_test_job_then_full(self):
-        j = self.add("test"); self.done(j)
+        j = self.add("test", engine="EEVEE"); self.done(j)
         self.assertEqual(j["frame_numbers"], [1, 4, 7, 9, 12]); self.assertIsNotNone(j["estimate"]); self.assertIsNone(j["video"])
         self.f.act(j["id"], "full", {}); k = self.f.jobs[-1]; self.assertEqual(k["kind"], "full"); self.done(k)
+
+        self.assertEqual(k["settings"]["engine"], "EEVEE")
+
+    def test_legacy_gpu_change_preserves_frames(self):
+        self.f.set_queue(False)
+        j = self.add()
+        folder = self.f.out(j)
+        j["settings"].pop("engine")
+        j["frames_done"] = 3; self.f.save()
+        self.f.close()
+        self.f = self.make()
+        self.f.start()
+        self.f.act(j["id"], "update", {"settings": {**SET, "gpu": "T4"}})
+        restored = self.f.job(j["id"])
+        self.assertEqual((self.f.out(restored), restored["frames_done"]), (folder, 3))
+
+    def test_engine_switch_keeps_previous_output_separate(self):
+        self.f.set_queue(False)
+        j = self.add()
+        self.assertEqual(j["settings"]["engine"], "CYCLES")
+        folder = self.f.out(j)
+        self.f.act(j["id"], "update", {"settings": {**SET, "engine": "EEVEE"}})
+        self.assertNotEqual(folder, self.f.out(j))
+        self.assertIn(["Engine", "CYCLES", "EEVEE"], j["diff"])
 
     def test_cancel_keeps_frames_and_retry_fills_the_rest(self):
         j = self.add(frame_end=60); self.until(lambda: j["frames_done"] >= 3); self.f.act(j["id"], "cancel", {}); self.done(j, "cancelled")
@@ -115,7 +139,7 @@ class Settings(unittest.TestCase):
             self.assertEqual(output_total(clean_settings({**SET, "frame_end": 1945, "fps": fps}, s), s), n)
     def test_spread(self): self.assertEqual(spread(1945), [1, 487, 973, 1459, 1945]); self.assertEqual(spread(2), [1, 2]); self.assertEqual(spread(1), [1])
     def test_bad(self):
-        for bad in ({"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"changes": 3}):
+        for bad in ({"engine": "WORKBENCH"}, {"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"changes": 3}):
             with self.assertRaises(BadRequest, msg=bad): clean_settings({**SET, **bad}, SCENE)
 
     def test_changes(self):

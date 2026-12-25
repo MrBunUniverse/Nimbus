@@ -52,7 +52,9 @@ def clean_settings(s, scene, controls=()):
     if z < a: raise BadRequest("Last frame must be after the first frame.")
     h = _int(s.get("height"), 64, 4320, "Height", True)
     if h and h % 2: raise BadRequest("Height must be an even number.")
-    return {"gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
+    engine = s.get("engine", "CYCLES")
+    if engine not in ("CYCLES", "EEVEE"): raise BadRequest("Choose Cycles or EEVEE.")
+    return {"engine": engine, "gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
             "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
             "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}
 
@@ -61,6 +63,9 @@ def differences(s, scene, controls):
     """[what, before, after] for every setting that differs from the file, for people to read."""
     best = next(g["id"] for g in GPUS if g["blurb"] == "Recommended")
     out = [["GPU", best, s["gpu"]]] if s["gpu"] != best else []
+    engine = s.get("engine", "CYCLES")
+    if engine != scene.get("engine", "CYCLES"): out.append(["Engine", scene.get("engine", "CYCLES"), engine])
+    if engine == "EEVEE": scene = {**scene, "samples": scene.get("eevee_samples", "As saved")}
     if s["height"]: out.append(["Resolution", f"{scene['height']}p", f"{s['height']}p"])
     out += [[label, scene[k], s[k]] for k, label in (("samples", "Samples"), ("fps", "FPS"), ("frame_start", "First frame"), ("frame_end", "Last frame")) if s[k] is not None and s[k] != scene[k]]
     if not s["video"]: out.append(["Make video", "On", "Off"])
@@ -108,6 +113,7 @@ class Farm:
         self.prefs = {"reserve_units": 5, "idle_minutes": 5, **s.get("prefs", {})}
         self.running = s.get("queue_running", True)
         for j in self.jobs:
+            j["settings"].setdefault("engine", "CYCLES")
             if j["status"] in ACTIVE:       # the app closed mid-job: never start paid work again by itself
                 j.update(status="queued", note="Interrupted. Resume the queue to continue."); self.running = False
         self.thread = threading.Thread(target=self._loop, daemon=True)

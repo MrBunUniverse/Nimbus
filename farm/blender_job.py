@@ -6,10 +6,12 @@ def prepare(s, spec):
     """Set up the scene. Returns output number -> scene time."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from controls import apply
-    r = s.render; r.engine = "CYCLES"; image = r.image_settings
+    r = s.render; r.engine = "BLENDER_EEVEE" if spec.get("engine") == "EEVEE" else "CYCLES"; image = r.image_settings
     if hasattr(image, "media_type"): image.media_type = "IMAGE"
     image.file_format = "PNG"; r.use_file_extension = True
-    if spec["samples"]: s.cycles.samples = spec["samples"]
+    if spec["samples"]:
+        if r.engine == "BLENDER_EEVEE": s.eevee.taa_render_samples = spec["samples"]
+        else: s.cycles.samples = spec["samples"]
     if spec["height"]: r.resolution_x, r.resolution_y, r.resolution_percentage = spec["width"], spec["height"], 100
     apply(s, spec["changes"])
     # another fps keeps the length and the motion: frames fall between the saved ones
@@ -33,7 +35,13 @@ def main():
     import bpy
     job, out = sys.argv[-2:]
     with open(job) as f: spec = json.load(f)
-    s = bpy.context.scene; at = prepare(s, spec); use_gpu(bpy, s)
+    s = bpy.context.scene; at = prepare(s, spec)
+    if s.render.engine == "CYCLES": use_gpu(bpy, s)
+    else:
+        import gpu
+        gpu.init()
+        if "NVIDIA" not in gpu.platform.vendor_get().upper():
+            sys.exit("Error: EEVEE could not use the NVIDIA GPU. Try Cycles.")
     os.makedirs(os.path.join(out, "tmp"))
     for n in spec["frames"]:
         x = at(n); s.frame_set(int(x), subframe=x - int(x))

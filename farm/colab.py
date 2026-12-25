@@ -96,7 +96,11 @@ class Colab:
         for f in ("remote.py", "blender_job.py", "controls.py"): self._upload(os.path.join(HERE, f), "farm/" + f, stop)
         self._call("beat(600)")                     # from here on Colab can turn itself off
         if stop.is_set(): return
-        done = self._call("install()", idle=900, stop=stop)
+        try: done = self._call("install()", idle=900, stop=stop)
+        except WorkerError as e:
+            # A dropped CLI connection can leave the installer running in the kernel.
+            if "connection to colab was lost" not in str(e).lower() or stop.wait(self.pause): raise
+            done = self._call("install()", idle=900, stop=stop)
         if not done["ok"]: raise WorkerError(f"Blender could not be installed on Colab: {done['error']}")
 
     def close(self):
@@ -124,7 +128,7 @@ class Colab:
                     self.say(2); self._call("beat(3600)"); self._upload(blend, "farm/" + name, stop); self.uploaded.add(name)
                 if not started:
                     self.say(3)
-                    spec = {"blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
+                    spec = {"engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
                     self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
                 got = self._call(f"collect({saved!r})", idle=40, stop=stop)     # the command can hang on a dropped connection
                 saved = self._fetch(got["frames"], left, out, stop) if got["frames"] else []

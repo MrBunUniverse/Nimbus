@@ -11,4 +11,9 @@ assert (s.cycles.samples, r.resolution_x, r.resolution_y, r.resolution_percentag
 assert s.cycles.max_bounces == 9 and r.film_transparent and r.image_settings.file_format == "PNG"
 assert [at(n) for n in (1, 2, 3, 22)] == [10, 10.5, 11, 20], [at(n) for n in (1, 2, 3, 22)]
 assert abs(r.motion_blur_shutter - shutter / 2) < 1e-6
+assert r.engine == "CYCLES"
+prepare(s, {**spec, "engine": "EEVEE", "samples": 3, "changes": {}})
+assert r.engine == "BLENDER_EEVEE" and s.eevee.taa_render_samples == 3 and s.cycles.samples == 7
+prepare(s, {**spec, "engine": "CYCLES", "samples": None})
+assert r.engine == "CYCLES" and s.cycles.samples == 7
 print("BLENDER JOB OK")

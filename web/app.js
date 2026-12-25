@@ -195,7 +195,7 @@ async function remove(j) {
 }
 // The same picture settings, whatever the frame range
 const look = ({ file_id, settings: s }) =>
-  JSON.stringify([file_id, s.gpu, s.height, s.samples, s.fps, Object.entries(s.changes || {}).sort()])
+  JSON.stringify([file_id, s.engine || 'CYCLES', s.gpu, s.height, s.samples, s.fps, Object.entries(s.changes || {}).sort()])
 // Asks before hours of paid work. `run` gets the job name; resolves to false when nothing was started.
 function launch(plan, run, test) {
   const { settings: s, frames } = plan
@@ -208,7 +208,7 @@ function launch(plan, run, test) {
   const units = seconds && rate && (seconds * rate) / 3600
   const left = state.account.units == null || !units ? null : state.account.units - units
   put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
-  put('#lspec', [fmt(frames) + ' frames', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
+  put('#lspec', [fmt(frames) + ' frames', s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
   put('#lcost', tested ? 'About ' + time(seconds) + (units ? ' and ' + fmt(Math.round(units * 10) / 10) + ' units.' : '.') + (left > 0 ? ' You would have about ' + fmt(Math.round(left)) + ' left.' : '') : '')
   put(
     '#lwarn',
@@ -311,6 +311,7 @@ function spec(j) {
   const s = j.settings
   return [
     j.kind === 'test' && '5-frame test',
+    s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles',
     s.gpu,
     j.width && j.height ? j.width + ' × ' + j.height : s.height && s.height + 'p',
     s.samples && s.samples + ' samples',
@@ -462,7 +463,7 @@ function feature(j) {
   $('#meter div').style.width = pct + '%'
   const tab =
     j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
-  put('title', tab + ' · ' + j.name)
+  put('title', tab + ' · ' + j.name + ' · Nimbus')
   put('#count', fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
   put('#speed', j.sec_per_frame == null ? '' : fmt(j.sec_per_frame) + ' s/frame')
   put(
@@ -611,7 +612,7 @@ function update(data) {
     a.units != null &&
       a.units <= prefs.reserve_units + (active?.units_left_est || a.rate || 0) && [
         'warn',
-        fmt(a.units) + ' units left. The farm stops at ' + prefs.reserve_units + '.',
+        fmt(a.units) + ' units left. Nimbus stops at ' + prefs.reserve_units + '.',
       ],
     data.disk_free_gb != null &&
       data.disk_free_gb < 5 && ['warn', 'Low disk space. ' + fmt(data.disk_free_gb) + ' GB free.'],
@@ -623,7 +624,7 @@ function update(data) {
   if (hero) feature(hero)
   else {
     current = pending = null
-    put('title', 'Render Farm')
+    put('title', 'Nimbus')
   }
   $('#queue').hidden = !jobs.length && data.queue_running
   const others = queued.filter((j) => j !== next)

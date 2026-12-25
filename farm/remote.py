@@ -6,12 +6,33 @@ OUT = os.path.join(ROOT, "out")
 BLENDER = "/content/blender/blender"
 INSTALL = """set -e
 cd /content
+exec 9>blender-install.lock
+flock 9
 [ -x blender/blender ] && exit 0
 apt-get -qq update && apt-get -qq install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 > /dev/null
 curl -fsSLO https://download.blender.org/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz
 echo "cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e  blender-5.2.6-linux-x64.tar.xz" | sha256sum -c
 rm -rf blender.part && mkdir blender.part && tar xf blender-5.2.6-linux-x64.tar.xz -C blender.part --strip-components=1 && mv blender.part blender
 rm blender-5.2.6-linux-x64.tar.xz
+"""
+# Colab supplies CUDA but usually only Mesa for EGL. Extract the exact matching
+# graphics libraries once per VM without replacing the running kernel driver.
+EEVEE = """set -e
+cd /content/farm
+if [ ! -d gl ]; then
+    D=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
+    pkg=libnvidia-gl-${D%%.*}
+    ver=$(apt-cache madison "$pkg" | awk -v d="$D-" 'index($3,d)==1 {print $3;exit}')
+    [ -n "$ver" ] || { echo "Error: No matching NVIDIA graphics package for $D. Try Cycles."; exit 1; }
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (cd "$tmp" && apt-get download "$pkg=$ver" && dpkg-deb -x ./*.deb gl)
+    mv "$tmp/gl" gl
+    rm -rf "$tmp"
+fi
+export LD_LIBRARY_PATH=$PWD/gl/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
+export __EGL_VENDOR_LIBRARY_FILENAMES=$PWD/gl/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+exec "$@"
 """
 process, deadline, watcher = None, None, None
 
@@ -54,9 +75,13 @@ def start(spec):
     stop(); subprocess.run(["rm", "-rf", OUT]); os.makedirs(OUT)
     with open(os.path.join(ROOT, "job.json"), "w") as f: json.dump(spec, f)
     # scripts inside the .blend stay off, like on the Mac
-    with open(os.path.join(ROOT, "log.txt"), "w") as log: process = subprocess.Popen([BLENDER, "-b", "--factory-startup", "--disable-autoexec", os.path.join(ROOT, spec["blend"]), "--python-exit-code", "1",
-                                "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT],
-                               stdout=log, stderr=subprocess.STDOUT)
+    cmd = [BLENDER, "-b", "--factory-startup", "--disable-autoexec"]
+    if spec.get("engine") == "EEVEE":
+        cmd = ["bash", "-c", EEVEE, "nimbus", *cmd, "--gpu-backend", "opengl"]
+    cmd.extend([os.path.join(ROOT, spec["blend"]), "--python-exit-code", "1",
+                "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT])
+    with open(os.path.join(ROOT, "log.txt"), "w") as log:
+        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
     return {}
 
 

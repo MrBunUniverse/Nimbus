@@ -37,10 +37,11 @@ def _inside_blender():
         warn.append("This file links to other .blend files. They will not be uploaded.")
     if not s.camera:
         warn.append("This scene has no active camera.")
-    if r.engine != "CYCLES":
-        warn.append("This scene does not use Cycles. The farm will render it with Cycles, so it may look different.")
+    if r.engine not in ("CYCLES", "BLENDER_EEVEE"):
+        warn.append("This engine is unavailable. Nimbus defaults to Cycles for this scene.")
     pct = r.resolution_percentage
-    scene = dict(width=r.resolution_x * pct // 100, height=r.resolution_y * pct // 100, samples=c.samples, fps=round(r.fps / r.fps_base, 3),
+    scene = dict(engine="EEVEE" if r.engine == "BLENDER_EEVEE" else "CYCLES", eevee_samples=s.eevee.taa_render_samples,
+                 width=r.resolution_x * pct // 100, height=r.resolution_y * pct // 100, samples=c.samples, fps=round(r.fps / r.fps_base, 3),
                  frame_start=s.frame_start, frame_end=s.frame_end, camera=bool(s.camera))
     print("FARM_SCENE " + json.dumps({"scene": scene, "warnings": warn, "controls": describe(s)}), flush=True)
 
