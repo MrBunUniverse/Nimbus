@@ -26,6 +26,12 @@ function save(key, value) {
     $('#warnings').textContent = 'Could not save settings in this browser.'
   }
 }
+// A saved value can outlive the option or range it came from, if the file was changed since.
+function fits(c, v) {
+  if (v == null) return false
+  if (c.type === 'enum') return c.options.some((o) => o.value === v)
+  return !(v < (c.min ?? -Infinity) || v > (c.max ?? Infinity))
+}
 // Which tab each group belongs to. A group the page does not know goes to Render.
 const TABS = [
   ['render', 'Render'],
@@ -298,7 +304,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   function keep() {
     // The inline confirmation describes a snapshot of the previous draft.
     $('#launch').close()
-    if (!editing) save('file:' + file.file_id, settings(true))
+    if (editing) return
+    const values = settings(true)
+    save('file:' + file.file_id, values)
+    save('name:' + file.name, values) // dropping the same file again gets a new id
   }
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
@@ -311,7 +320,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       row,
       c,
       basic: group.basic,
-      value: initial ?? c.value,
+      value: fits(c, initial) ? initial : c.value,
       text: [group.label, section.label, c.label, c.help].join(' ').toLowerCase(),
     }
     rows.set(c.id, r)
@@ -526,7 +535,9 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (editing) leave()
     const from = file && { name: file.name, list: changedRows().map((r) => ({ ...r.c, now: r.value })) }
     name = null
-    load(data)
+    const saved = read('name:' + data.name)
+    load(data, saved)
+    if (saved && changedRows().length) return toast('Restored your settings for this file.')
     if (!from?.list.length) return
     const n = from.list.length
     $('#offer span').textContent = 'Use your ' + n + (n === 1 ? ' change' : ' changes') + ' from ' + from.name.replace(/\.blend$/i, '').replaceAll('_', '_\u200b') + '?'
@@ -537,8 +548,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         const r = rows.get(old.id),
           c = r?.c
         if (!c || c.type !== old.type || c.animated) continue
-        if (c.type === 'enum' && !c.options.some((o) => o.value === old.now)) continue
-        if (old.now < (c.min ?? -Infinity) || old.now > (c.max ?? Infinity)) continue
+        if (!fits(c, old.now)) continue
         r.value = old.now
         r.write()
         used++
