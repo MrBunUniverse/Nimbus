@@ -35,6 +35,7 @@ export __EGL_VENDOR_LIBRARY_FILENAMES=$PWD/gl/usr/share/glvnd/egl_vendor.d/10_nv
 exec "$@"
 """
 process, deadline, watcher = None, None, None
+gpu_samples, sampler = [], None
 
 
 def _unassign():
@@ -71,7 +72,9 @@ def stop():
 
 
 def start(spec):
-    global process, io_sample
+    global process, io_sample, sampler
+    if not sampler: sampler = threading.Thread(target=_sample_gpu, daemon=True); sampler.start()
+    gpu_samples.clear()
     try:
         import psutil
         psutil.cpu_percent()  # baseline for the first reading
@@ -112,6 +115,21 @@ def disk_rates():
     except (OSError, ValueError, KeyError): return {}
 
 
+def _gpu():
+    line = subprocess.check_output(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
+                                    "--format=csv,noheader,nounits"], text=True, timeout=1,
+                                   stderr=subprocess.DEVNULL).splitlines()[0]
+    return tuple(map(int, line.split(",")))
+
+
+def _sample_gpu():
+    """Frames are collected just as one finishes, when the GPU is idle. Read it all the way through instead."""
+    while True:
+        try: gpu_samples.append(_gpu()); del gpu_samples[:-60]
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError): pass
+        time.sleep(1)
+
+
 def metrics():
     """Best effort. A missing sensor must never block frame delivery."""
     result = disk_rates()
@@ -125,11 +143,10 @@ def metrics():
         result.update(disk_used=disk.used, disk_total=disk.total)
     except OSError: pass
     try:
-        line = subprocess.check_output(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
-                                        "--format=csv,noheader,nounits"], text=True, timeout=1,
-                                       stderr=subprocess.DEVNULL).splitlines()[0]
-        gpu, used, total = map(int, line.split(","))
-        result.update(gpu=gpu, vram_used=used * 2**20, vram_total=total * 2**20)
+        seen = gpu_samples[:] or [_gpu()]
+        gpu_samples.clear()
+        util, used, total = zip(*seen)      # average load and peak memory since the last reading
+        result.update(gpu=round(sum(util) / len(util)), vram_used=max(used) * 2**20, vram_total=total[-1] * 2**20)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError): pass
     return result
 
