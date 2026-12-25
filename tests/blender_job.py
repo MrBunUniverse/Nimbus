@@ -14,6 +14,8 @@ assert abs(r.motion_blur_shutter - shutter / 2) < 1e-6
 assert r.engine == "CYCLES"
 prepare(s, {**spec, "engine": "EEVEE", "samples": 3, "changes": {}})
 assert r.engine == "BLENDER_EEVEE" and s.eevee.taa_render_samples == 3 and s.cycles.samples == 7
+prepare(s, {**spec, "engine": "WORKBENCH", "samples": None, "changes": {"workbench/render_aa": "5", "shading/light": "FLAT", "shading/show_shadows": True}})
+assert r.engine == "BLENDER_WORKBENCH" and s.display.render_aa == "5" and s.display.shading.light == "FLAT" and s.display.shading.show_shadows
 prepare(s, {**spec, "engine": "CYCLES", "samples": None})
 assert r.engine == "CYCLES" and s.cycles.samples == 7
 print("BLENDER JOB OK")

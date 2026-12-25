@@ -1,4 +1,5 @@
 import { createInspector } from './inspector.js'
+const engineName = (id) => ({ EEVEE: 'EEVEE', WORKBENCH: 'Workbench' })[id] || 'Cycles'
 const $ = (selector) => document.querySelector(selector)
 const put = (selector, value) => {
   const node = $(selector)
@@ -261,7 +262,7 @@ function launch(plan, run, test) {
   const units = seconds && rate && (seconds * rate) / 3600
   const left = state.account.units == null || !units ? null : state.account.units - units
   put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
-  put('#lspec', [test ? 'Current settings' : 'Saved test settings', fmt(frames) + ' frames', s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
+  put('#lspec', [test ? 'Current settings' : 'Saved test settings', fmt(frames) + ' frames', engineName(s.engine), s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
   put('#lcost', tested ? 'About ' + time(seconds) + (units ? ' and ' + fmt(Math.round(units * 10) / 10) + ' units.' : '.') + (left > 0 ? ' You would have about ' + fmt(Math.round(left)) + ' left.' : '') : '')
   put(
     '#lwarn',
@@ -373,7 +374,7 @@ function spec(j) {
   const s = j.settings
   return [
     j.kind === 'test' && j.frames_total + '-frame test',
-    s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles',
+    engineName(s.engine),
     s.gpu,
     j.width && j.height ? j.width + ' × ' + j.height : s.height && s.height + 'p',
     s.samples && s.samples + ' samples',
@@ -583,7 +584,7 @@ function rows(parent, list) {
       pick.title = j.name
       pick.querySelector('strong').textContent = j.name
       const lines = pick.querySelectorAll('small')
-      lines[0].textContent = [j.kind === 'test' ? 'Test' : 'Full', j.settings.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', j.settings.gpu].join(' · ')
+      lines[0].textContent = [j.kind === 'test' ? 'Test' : 'Full', engineName(j.settings.engine), j.settings.gpu].join(' · ')
       lines[1].textContent = j.status === 'done' ? finished(j).split('\u00a0·')[0] : labels[j.status]
       if (j.status === 'queued') {
         const controls = document.createElement('div')

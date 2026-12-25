@@ -6,7 +6,7 @@ def prepare(s, spec):
     """Set up the scene. Returns output number -> scene time."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from controls import apply
-    r = s.render; r.engine = "BLENDER_EEVEE" if spec.get("engine") == "EEVEE" else "CYCLES"; image = r.image_settings
+    r = s.render; r.engine = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH"}.get(spec.get("engine"), "CYCLES"); image = r.image_settings
     if hasattr(image, "media_type"): image.media_type = "IMAGE"
     image.file_format = "PNG"; r.use_file_extension = True
     if spec["samples"]:
@@ -58,7 +58,7 @@ def render_frames(bpy, s, spec, at, out):
             r.filepath = part
             target, key = (s.cycles, "samples") if r.engine == "CYCLES" else (s.eevee, "taa_render_samples")
             samples, pct = getattr(target, key), r.resolution_percentage
-            if n == spec["frames"][0] and spec.get("preview"):
+            if n == spec["frames"][0] and spec.get("preview") and r.engine != "BLENDER_WORKBENCH":    # it has no samples to draft
                 # Never publish a draft as a numbered output or change final quality.
                 try:
                     r.resolution_percentage = min(pct, max(1, 64000 // max(r.resolution_x, r.resolution_y)))
@@ -89,7 +89,7 @@ def main():
         import gpu
         gpu.init()
         if "NVIDIA" not in gpu.platform.vendor_get().upper():
-            sys.exit("Error: EEVEE could not use the NVIDIA GPU. Try Cycles.")
+            sys.exit("Error: Blender could not use the NVIDIA GPU. Try Cycles.")
     render_frames(bpy, s, spec, at, out)
 
 

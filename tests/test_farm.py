@@ -63,6 +63,8 @@ class Queue(Base):
         self.f.act(j["id"], "update", {"settings": {**SET, "engine": "EEVEE"}})
         self.assertNotEqual(folder, self.f.out(j))
         self.assertIn(["Engine", "CYCLES", "EEVEE"], j["diff"])
+        self.f.act(j["id"], "update", {"settings": {**SET, "engine": "WORKBENCH"}})
+        self.assertIn(["Engine", "CYCLES", "WORKBENCH"], j["diff"])
 
     def test_cancel_keeps_frames_and_retry_fills_the_rest(self):
         j = self.add(frame_end=60); self.until(lambda: j["frames_done"] >= 3); self.f.act(j["id"], "cancel", {}); self.done(j, "cancelled")
@@ -139,7 +141,7 @@ class Settings(unittest.TestCase):
             self.assertEqual(output_total(clean_settings({**SET, "frame_end": 1945, "fps": fps}, s), s), n)
     def test_spread(self): self.assertEqual(spread(1945), [1, 487, 973, 1459, 1945]); self.assertEqual(spread(2), [1, 2]); self.assertEqual(spread(1), [1])
     def test_bad(self):
-        for bad in ({"engine": "WORKBENCH"}, {"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"changes": 3}):
+        for bad in ({"engine": "BLENDER_WORKBENCH"}, {"gpu": "X"}, {"samples": 0}, {"samples": True}, {"samples": "64"}, {"height": 1081}, {"frame_start": 9, "frame_end": 2}, {"changes": 3}):
             with self.assertRaises(BadRequest, msg=bad): clean_settings({**SET, **bad}, SCENE)
 
     def test_changes(self):

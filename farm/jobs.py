@@ -53,7 +53,7 @@ def clean_settings(s, scene, controls=()):
     h = _int(s.get("height"), 64, 4320, "Height", True)
     if h and h % 2: raise BadRequest("Height must be an even number.")
     engine = s.get("engine", "CYCLES")
-    if engine not in ("CYCLES", "EEVEE"): raise BadRequest("Choose Cycles or EEVEE.")
+    if engine not in ("CYCLES", "EEVEE", "WORKBENCH"): raise BadRequest("Choose Cycles, EEVEE or Workbench.")
     return {"engine": engine, "preview": s.get("preview") is True, "gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
             "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
             "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}

@@ -41,7 +41,7 @@ const TABS = [
   ['export', 'Export', 'output'],
 ]
 const tabOf = (g) => g.tab || TABS.find((t) => t.slice(2).includes(g.id))?.[0] || 'render'
-const OPEN = ['light-paths', 'lights', 'color', 'film', 'output']
+const OPEN = ['workbench', 'light-paths', 'lights', 'color', 'film', 'output']
 function basics(scene, gpus) {
   const gpu = gpus.find((g) => g.blurb === 'Recommended') || gpus[0]
   const group = (tab, label, items) => ({ id: 'basic-' + tab, tab, label, basic: true, sections: [{ items }] })
@@ -59,7 +59,8 @@ function basics(scene, gpus) {
         })),
       },
       { id: 'engine', label: 'Engine', type: 'enum', value: scene.engine || 'CYCLES',
-        options: [{ value: 'CYCLES', label: 'Cycles' }, { value: 'EEVEE', label: 'EEVEE' }] },
+        options: [{ value: 'CYCLES', label: 'Cycles' }, { value: 'EEVEE', label: 'EEVEE' },
+          { value: 'WORKBENCH', label: 'Workbench' }] },
       { id: 'eevee_samples', label: 'Samples', type: 'int', min: 1, value: scene.eevee_samples ?? 64 },
       { id: 'samples', label: 'Samples', type: 'int', min: 1, value: scene.samples },
       { id: 'preview', label: 'Early preview', type: 'bool', value: false,
@@ -179,9 +180,11 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
 
   function active(id) {
-    return rows.get('engine').value === 'EEVEE'
-      ? id !== 'samples' && !id.startsWith('cycles/') && !id.startsWith('curves/')
-      : id !== 'eevee_samples'
+    const engine = rows.get('engine').value
+    if (engine !== 'WORKBENCH' && /^(workbench|shading)\//.test(id)) return false
+    if (engine === 'CYCLES') return id !== 'eevee_samples'
+    if (id === 'samples' || /^(cycles|curves)\//.test(id)) return false
+    return engine === 'EEVEE' || id !== 'eevee_samples'
   }
   function settings(forDraft = false) {
     const out = { changes: Object.create(null) }
@@ -203,7 +206,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     return {
       width: value('height') ? Math.round((h * width) / height / 2) * 2 : width,
       height: h,
-      samples: value('engine') === 'EEVEE' ? value('eevee_samples') : value('samples') ?? samples,
+      samples: value('engine') === 'WORKBENCH' ? null // it uses anti-aliasing instead
+        : value('engine') === 'EEVEE' ? value('eevee_samples') : value('samples') ?? samples,
       fps: rate,
       frames: Math.max(1, Math.round(((value('frame_end') - value('frame_start') + 1) * rate) / fps)),
     }
@@ -289,7 +293,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     const p = plan()
     $('#next').textContent = editing
       ? 'Editing the waiting job “' + editing.name + '”'
-      : 'Next job · ' + p.width + ' × ' + p.height + ' · ' + p.samples + ' samples · ' + p.fps + ' fps'
+      : 'Next job · ' + p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()

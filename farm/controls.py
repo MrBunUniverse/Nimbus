@@ -7,6 +7,8 @@ import math
 
 # (group id, label, [(section label, [ids; "id?other=value" is only useful when `other` has that value])])
 CATALOG = [
+    ("workbench", "Workbench", [
+        ("Workbench", ["workbench/render_aa", "shading/light", "shading/color_type", "shading/show_shadows", "shading/show_cavity"])]),
     ("sampling", "Sampling", [
         ("Noise", ["cycles/use_adaptive_sampling", "cycles/adaptive_threshold?cycles/use_adaptive_sampling=1", "cycles/adaptive_min_samples?cycles/use_adaptive_sampling=1", "cycles/time_limit"]),
         ("Denoise", ["cycles/use_denoising", "cycles/denoiser?cycles/use_denoising=1", "cycles/denoising_input_passes?cycles/use_denoising=1", "cycles/denoising_prefilter?cycles/denoiser=OPENIMAGEDENOISE", "cycles/denoising_quality?cycles/denoiser=OPENIMAGEDENOISE", "cycles/denoising_use_gpu?cycles/denoiser=OPENIMAGEDENOISE"]),
@@ -45,7 +47,7 @@ CATALOG = [
         ("After render", ["render/use_compositing", "render/use_sequencer", "render/compositor_device?render/use_compositing=1", "render/compositor_precision?render/use_compositing=1"]),
         ("Text on picture", ["render/use_stamp"] + [f"render/{p}?render/use_stamp=1" for p in ("stamp_font_size", "use_stamp_labels", "use_stamp_frame", "use_stamp_time", "use_stamp_date", "use_stamp_render_time", "use_stamp_camera", "use_stamp_lens", "use_stamp_scene", "use_stamp_filename", "use_stamp_memory", "use_stamp_hostname")])]),
 ]
-LABEL = {"cycles/use_adaptive_sampling": "Stop early when clean", "cycles/adaptive_threshold": "Noise threshold", "cycles/adaptive_min_samples": "Minimum samples", "cycles/time_limit": "Time limit per frame",
+LABEL = {"workbench/render_aa": "Anti-aliasing", "shading/color_type": "Color from", "shading/show_shadows": "Shadows", "shading/show_cavity": "Cavity", "cycles/use_adaptive_sampling": "Stop early when clean", "cycles/adaptive_threshold": "Noise threshold", "cycles/adaptive_min_samples": "Minimum samples", "cycles/time_limit": "Time limit per frame",
          "cycles/use_denoising": "Denoise", "cycles/denoising_use_gpu": "Denoise on GPU", "cycles/max_bounces": "Total", "cycles/diffuse_bounces": "Diffuse", "cycles/glossy_bounces": "Glossy", "cycles/transmission_bounces": "Transmission",
          "cycles/volume_bounces": "Volume", "cycles/transparent_max_bounces": "Transparent", "cycles/sample_clamp_direct": "Direct light", "cycles/sample_clamp_indirect": "Indirect light", "cycles/caustics_reflective": "Reflective",
          "cycles/caustics_refractive": "Refractive", "cycles/use_fast_gi": "Use fast GI", "cycles/film_exposure": "Film exposure", "view/exposure": "Exposure", "view/use_white_balance": "Use white balance", "view/use_curve_mapping": "Use saved curves",
@@ -59,7 +61,8 @@ UNIT = {"ANGLE": "°", "DISTANCE": "m", "DISTANCE_CAMERA": "mm", "POWER": "W", "
 
 
 def _roots(s):
-    return {"render": s.render, "cycles": s.cycles, "view": s.view_settings, "display": s.display_settings, "image": s.render.image_settings, "curves": s.cycles_curves}
+    return {"render": s.render, "cycles": s.cycles, "view": s.view_settings, "display": s.display_settings, "image": s.render.image_settings, "curves": s.cycles_curves,
+            "workbench": s.display, "shading": s.display.shading}
 
 
 def _target(s, i):
@@ -134,8 +137,9 @@ def _item(s, spec, label=None, help=None, prefix=""):
     if p == "hide_render": d.update(label=label or "Visible", help=help or "Show this in the render", value=not v)
     if need:
         a, b = need.split("="); d["needs"] = {"id": prefix + a, "value": True if b == "1" else b}
-    owner = o.id_data; path = (o.path_from_id() + "." if o != owner else "") + p
-    d["animated"] = path in _moving(owner)
+    owner = o.id_data
+    if root in ("workbench", "shading"): d["animated"] = False    # Blender has no animation paths for these
+    else: d["animated"] = (o.path_from_id() + "." if o != owner else "") + p in _moving(owner)
     return d
 
 

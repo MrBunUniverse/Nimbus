@@ -80,7 +80,7 @@ def start(spec):
     with open(os.path.join(ROOT, "job.json"), "w") as f: json.dump(spec, f)
     # scripts inside the .blend stay off, like on the Mac
     cmd = [BLENDER, "-b", "--factory-startup", "--disable-autoexec"]
-    if spec.get("engine") == "EEVEE":
+    if spec.get("engine") in ("EEVEE", "WORKBENCH"):
         cmd = ["bash", "-c", EEVEE, "nimbus", *cmd, "--gpu-backend", "opengl"]
     cmd.extend([os.path.join(ROOT, spec["blend"]), "--python-exit-code", "1",
                 "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT])
