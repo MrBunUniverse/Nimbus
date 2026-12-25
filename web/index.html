@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Nimbus</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+    <link rel="stylesheet" href="inspector.css" />
+    <link rel="stylesheet" href="workspace.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="cube" viewBox="0 0 24 24">
+        <path d="M12 2 22 7.5v10L12 23 2 17.5v-10ZM2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="bar">
+        <h1>
+          <svg><use href="#cube" /></svg>Nimbus
+        </h1>
+        <button id="views" type="button">View</button>
+        <button id="libraryToggle" aria-controls="library" aria-expanded="true" title="Toggle jobs">
+          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg>Jobs
+        </button>
+        <button class="pick" id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New job</button>
+        <span id="mode" hidden>Simulated</span>
+        <div id="account">
+          <span id="gpu">Connecting…</span><button id="stop" hidden>Stop GPU</button
+          ><span id="balance"></span>
+        </div>
+        <button id="preferences" aria-label="Preferences" title="Preferences">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.18V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 7.18 19.73l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.27 7.18l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.82 1.18l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
+          </svg>
+        </button>
+        <button
+          id="toggle"
+          hidden
+          aria-label="Render settings"
+          title="Render settings"
+          aria-controls="inspector"
+        >
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="4" width="20" height="16" rx="3" />
+            <path d="M15 4v16" />
+          </svg>Settings
+        </button>
+      </div>
+    </header>
+    <div id="workspace">
+      <aside id="library" aria-label="Jobs">
+        <section id="queue">
+          <div class="line">
+            <h2>Queue <span id="total"></span></h2>
+            <button id="pause"></button>
+          </div>
+          <p id="hint"></p>
+          <div id="running"></div>
+          <div id="jobs"></div>
+        </section>
+        <section id="history">
+          <h2>History <span id="historyCount"></span></h2><p id="noHistory">Completed jobs appear here.</p>
+          <div id="past"></div>
+        </section>
+      </aside>
+      <main>
+        <div id="offline" role="alert" hidden>
+          Local server disconnected. Showing the last update. Reconnecting…
+        </div>
+        <div id="notes" role="status"></div>
+        <div id="tools">
+          <dialog id="upload" aria-labelledby="phase">
+            <h2 id="phase">Uploading…</h2>
+            <p id="filename"></p>
+            <progress max="100" aria-label="Upload progress"></progress><button id="abort">Cancel</button>
+          </dialog>
+          <dialog id="launch" aria-labelledby="lt">
+            <form>
+              <h2 id="lt" autofocus tabindex="-1">Render the full video?</h2>
+              <p id="lspec"></p>
+              <p id="lcost"></p>
+              <p id="lwarn"></p>
+              <label>Job name<input name="name" maxlength="80" /></label>
+              <footer>
+                <button type="button" class="close">Go back</button><button value="test" id="ltest">Test 5 frames first</button
+                ><button value="full" id="lfull"></button>
+              </footer>
+            </form>
+          </dialog>
+          <dialog id="rename" aria-label="Rename job">
+            <form>
+              <label>Job name<input name="name" required maxlength="80" /></label>
+              <footer><button type="button" class="close">Cancel</button><button class="primary">Rename</button></footer>
+            </form>
+          </dialog>
+          <dialog id="prefs" aria-labelledby="pt">
+            <form>
+              <h2 id="pt" autofocus tabindex="-1">Preferences</h2>
+              <label
+                >Stop when units reach<input name="reserve_units" required min="0" step="1" type="number"
+              /></label>
+              <label
+                >Minutes idle before GPU turns off<input name="idle_minutes" required min="0" type="number"
+              /></label>
+              <footer>
+                <button type="button" class="close">Cancel</button><button class="primary">Save</button>
+              </footer>
+            </form>
+          </dialog>
+          <dialog id="confirm" aria-labelledby="question">
+            <h2 id="question"></h2>
+            <p id="reason"></p>
+            <footer><button class="close">Go back</button><button id="yes"></button></footer>
+          </dialog>
+          <dialog id="error" aria-label="Error">
+            <p role="alert"></p>
+            <button class="close">OK</button>
+          </dialog>
+        </div>
+        <section id="empty" hidden>
+          <div class="stack">
+            <svg><use href="#cube" /></svg>
+          </div>
+          <h2 id="ask"></h2>
+          <p id="askmore"></p>
+          <button class="primary pick">Choose file</button>
+        </section>
+        <section id="feature" hidden>
+          <div class="viewerHead">
+            <div><h2 id="title"></h2><p id="spec"></p></div>
+            <span id="status"></span>
+          </div>
+          <div class="stage">
+            <video controls playsinline hidden></video>
+            <button id="endVideo" hidden>Back to frame</button>
+            <span id="waiting"></span><img id="picture" hidden alt="Rendered frame" />
+          </div>
+          <div class="info">
+            <div id="frameInfo"><strong id="liveCaption"></strong><span id="sample"></span></div>
+            <div id="film"></div>
+            <ol id="steps" hidden></ol>
+            <div id="progress">
+              <div class="line"><strong id="percent"></strong><div id="left"><span id="eta"></span><span id="ready"></span></div></div>
+              <div id="meter" role="progressbar" aria-label="Render progress"><div></div></div>
+              <div class="line"><span id="count"></span><span id="speed"></span></div>
+            </div>
+            <p id="detail"></p>
+            <div id="estimate"></div>
+            <div id="actions"></div>
+          </div>
+        </section>
+        <section id="monitor" hidden aria-label="Colab performance">
+          <div class="line">
+            <h3>Colab performance</h3><span id="age"></span>
+            <button id="watch">Show live render</button>
+          </div>
+          <div id="sensors"></div>
+          <div id="traffic"></div>
+        </section>
+      </main>
+      <input id="file" type="file" accept=".blend" hidden />
+      <div id="drop" hidden>Drop your .blend file</div>
+      <dialog id="inspector" aria-label="Render settings">
+        <div class="line rail">
+          <div>
+            <span class="railLabel">Next job</span>
+            <h2 id="sceneName" tabindex="-1" autofocus></h2>
+            <p id="next"></p>
+          </div>
+          <button type="button" aria-label="Close settings" id="fold">×</button>
+        </div>
+        <form id="settings" novalidate>
+          <div id="scroll">
+            <p id="warnings"></p>
+            <div id="offer" hidden><span></span><button type="button">Use them</button></div>
+            <div id="filters">
+              <div id="tabs" role="tablist" aria-label="Setting categories"></div>
+              <input
+                id="search"
+                type="search"
+                aria-label="Search settings"
+                placeholder="Search settings"
+              /><button type="button" id="only" aria-pressed="false">Changed only</button>
+            </div>
+            <div id="groups"></div>
+            <p id="nothing" hidden>No matching settings.</p>
+          </div>
+          <div class="foot">
+            <div class="line">
+              <span id="changes"></span><button type="button" id="reset">Reset all</button>
+            </div>
+            <p id="forecast"></p>
+            <footer>
+              <button class="primary" value="test" id="test">Test 5 frames</button
+              ><button value="full" id="full">Render full video</button>
+            </footer>
+          </div>
+        </form>
+      </dialog>
+    </div>
+    <div id="menu" popover role="menu"></div>
+    <div id="tip" popover="manual"></div>
+    <div id="changed" popover></div>
+    <div id="toast" popover="manual" role="status"><span></span><button type="button">Undo</button></div>
+  </body>
+</html>

@@ -1,0 +1,112 @@
+"""Runs inside Blender on the Colab machine: applies a job's settings and renders its frames. Never run it on the Mac."""
+import json, os, re, subprocess, sys, time
+
+WEIGHTS = "/usr/share/nvidia/nvoptix.bin"
+# Colab has the OptiX libraries but not the denoiser's weights. They ship in the driver's graphics package.
+FETCH_WEIGHTS = """set -e
+D=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
+pkg=libnvidia-gl-${D%%.*}
+ver=$(apt-cache madison "$pkg" | awk -v d="$D-" 'index($3,d)==1 {print $3;exit}')
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" && apt-get download "$pkg=$ver" && dpkg-deb --fsys-tarfile ./*.deb | tar -x -C / ./usr/share/nvidia/nvoptix.bin
+"""
+
+
+def prepare(s, spec):
+    """Set up the scene. Returns output number -> scene time."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from controls import apply
+    r = s.render; r.engine = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH"}.get(spec.get("engine"), "CYCLES"); image = r.image_settings
+    if hasattr(image, "media_type"): image.media_type = "IMAGE"
+    image.file_format = "PNG"; r.use_file_extension = True
+    if spec["samples"]:
+        if r.engine == "BLENDER_EEVEE": s.eevee.taa_render_samples = spec["samples"]
+        else: s.cycles.samples = spec["samples"]
+    if spec["height"]: r.resolution_x, r.resolution_y, r.resolution_percentage = spec["width"], spec["height"], 100
+    apply(s, spec["changes"])
+    # another fps keeps the length and the motion: frames fall between the saved ones
+    step = (r.fps / r.fps_base) / spec["fps"] if spec["fps"] else 1
+    if step != 1: r.motion_blur_shutter *= step
+    return lambda n: min(spec["frame_start"] + (n - 1) * step, spec["frame_end"])
+
+
+def use_gpu(bpy, s, changes):
+    p = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA"):
+        try: p.compute_device_type = kind; p.get_devices()
+        except Exception: continue
+        if any(d.type == kind for d in p.devices): break
+    else: sys.exit("Error: Blender found no GPU on this machine.")     # the CPU would burn units for hours
+    for d in p.devices: d.use = d.type == kind
+    s.cycles.device = "GPU"
+    if s.cycles.use_denoising and s.cycles.denoiser == "OPTIX" and not os.path.exists(WEIGHTS):
+        if subprocess.run(["bash", "-c", FETCH_WEIGHTS]).returncode:
+            sys.exit("Error: The OptiX denoiser could not be set up. Choose OpenImageDenoise.")
+    # Files often leave this off, and Colab's 2-thread CPU then spends ~75% of each frame denoising. Same picture on the GPU.
+    if "cycles/denoising_use_gpu" not in changes: s.cycles.denoising_use_gpu = True
+
+
+def render_frames(bpy, s, spec, at, out):
+    tmp = os.path.join(out, "tmp")
+    os.makedirs(tmp)
+    part = os.path.join(tmp, "frame.png")
+    progress = os.path.join(tmp, "progress.json")
+    last = 0
+
+    def report(current=None, total=None):
+        with open(progress + ".part", "w") as f:
+            json.dump(dict(frame=n, draft=draft, current=current, total=total), f)
+        os.replace(progress + ".part", progress)
+
+    def stats(message, *_):
+        nonlocal last
+        match = re.search(r"(?:Sample|Rendering) (\d+)\s*/\s*(\d+)", str(message))
+        if match and (match[1] == match[2] or time.monotonic() - last >= .4):
+            last = time.monotonic()
+            report(*map(int, match.groups()))
+
+    bpy.app.handlers.render_stats.append(stats)
+    try:
+        for n in spec["frames"]:
+            x = at(n); s.frame_set(int(x), subframe=x - int(x))
+            r = s.render
+            r.filepath = part
+            target, key = (s.cycles, "samples") if r.engine == "CYCLES" else (s.eevee, "taa_render_samples")
+            samples, pct = getattr(target, key), r.resolution_percentage
+            if n == spec["frames"][0] and spec.get("preview") and r.engine != "BLENDER_WORKBENCH":    # it has no samples to draft
+                # Never publish a draft as a numbered output or change final quality.
+                try:
+                    r.resolution_percentage = min(pct, max(1, 64000 // max(r.resolution_x, r.resolution_y)))
+                    for draft in (1, 8):
+                        if draft >= samples and draft != 1: break
+                        setattr(target, key, draft)
+                        report()
+                        bpy.ops.render.render(write_still=True)
+                        os.replace(part, os.path.join(tmp, f"draft-{draft}.png"))
+                finally:
+                    r.resolution_percentage = pct
+                    setattr(target, key, samples)
+            draft = 0
+            report()
+            bpy.ops.render.render(write_still=True)
+            os.replace(part, os.path.join(out, f"{n:05d}.png"))
+    finally:
+        bpy.app.handlers.render_stats.remove(stats)
+
+
+def main():
+    import bpy
+    job, out = sys.argv[-2:]
+    with open(job) as f: spec = json.load(f)
+    s = bpy.context.scene; at = prepare(s, spec)
+    if s.render.engine == "CYCLES": use_gpu(bpy, s, spec["changes"])
+    else:
+        import gpu
+        gpu.init()
+        if "NVIDIA" not in gpu.platform.vendor_get().upper():
+            sys.exit("Error: Blender could not use the NVIDIA GPU. Try Cycles.")
+    render_frames(bpy, s, spec, at, out)
+
+
+if __name__ == "__main__": main()
