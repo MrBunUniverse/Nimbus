@@ -313,7 +313,7 @@ class Farm:
         """Keep the job first in line and try again by itself."""
         with self.cv:
             self._end(j, "queued"); self.retry_at = time.time() + seconds
-            j.update(wait=wait, note=f"{note} Trying again at {time.strftime('%-I:%M %p', time.localtime(self.retry_at))}."); self._changed()
+            j.update(wait=wait, note=f"{note} Trying again at {time.strftime('%H:%M', time.localtime(self.retry_at))}."); self._changed()
 
     def _pause(self, j, note):
         self._end(j, "queued")
