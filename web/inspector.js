@@ -106,7 +106,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     form = $('#settings'),
     scroll = $('#scroll'),
     search = $('#search')
-  const wide = matchMedia('(min-width:1100px)')
+  const wide = matchMedia('(min-width:900px)')
   const expanded = new Map(read('expanded', []))
   const rows = new Map()
   let groups = [],
@@ -124,14 +124,17 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (remember && wide.matches) save('open', open)
     if (!open) panel.close()
     else if (!panel.open) {
-      if (wide.matches) panel.show()
-      else panel.showModal()
+      panel.show()
     }
     $('#toggle').setAttribute('aria-expanded', open)
     document.body.classList.toggle('inspecting', open)
+    if (open && !wide.matches && remember) panel.scrollIntoView({ block: 'start' })
   }
   $('#toggle').onclick = () => display(!panel.open)
-  $('#fold').onclick = () => display(false)
+  $('#fold').onclick = () => {
+    display(false)
+    $('#toggle').focus({ preventScroll: true })
+  }
   panel.oncancel = (e) => {
     e.preventDefault()
     display(false)
@@ -293,6 +296,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   // Edits to a waiting job belong to that job, not to the file's own draft
   function keep() {
+    // The inline confirmation describes a snapshot of the previous draft.
+    $('#launch').close()
     if (!editing) save('file:' + file.file_id, settings(true))
   }
   function control(c, parent, group, section, initial, fold) {
@@ -479,7 +484,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     keep()
     $('#offer').hidden = true
     display(open || (wide.matches && read('open', true)), open)
-    if (open && wide.matches) window.scrollTo(0, 0)
     scroll.scrollTop = 0
   }
   async function restore(id, draft, open, start) {
@@ -546,6 +550,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     }
   }
   async function edit(j) {
+    $('#launch').close()
     if (editing) leave()
     let before, had
     const start = () => {
@@ -583,6 +588,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     e.preventDefault()
     if (document.activeElement?.type === 'number') document.activeElement.blur()
     if (editing && e.submitter?.value === 'full') return leave()
+    if (e.submitter?.value !== 'full') $('#launch').close()
     const values = settings()
     if (values.frame_end < values.frame_start)
       return error('The last frame must be at least the first frame.')
@@ -617,10 +623,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         ({ basic, c, value }) => !active(c.id) ||
           ((basic ? j.settings : j.settings.changes)?.[c.id === 'eevee_samples' ? 'samples' : c.id] ?? c.value) === value,
       ),
-    sync() {
+    sync(fallback) {
       if (started) return
       started = true
-      const id = read('current')
+      const id = read('current') || fallback
       if (id) restore(id, read('file:' + id), false)
     },
   }

@@ -12,21 +12,6 @@
   background: var(--fill);
   color: var(--blue);
 }
-#inspector {
-  position: fixed;
-  inset: 0 0 0 auto;
-  margin: 0;
-  padding: 0;
-  width: min(100%, 380px);
-  max-width: none;
-  height: 100dvh;
-  max-height: none;
-  border: 0;
-  border-left: 1px solid var(--line);
-  border-radius: 0;
-  overflow: hidden;
-  z-index: 2;
-}
 #inspector[open],
 #settings {
   display: flex;
@@ -442,93 +427,4 @@
 }
 #drop {
   z-index: 3;
-}
-@media (min-width: 1100px) {
-  .inspecting header {
-    position: sticky;
-    top: 0;
-    z-index: 3;
-  }
-  #fold {
-    display: none;
-  }
-  /* One blue button at a time, see emphasis() in app.js */
-  .settled #settings .primary,
-  .inspecting:not(.settled) main .primary {
-    background: var(--fill);
-    color: var(--ink);
-  }
-  .inspecting .bar {
-    width: calc(100% - 64px);
-  }
-  .inspecting main {
-    --w: min(100% - 444px, 1200px, 117vh);
-    width: var(--w);
-    margin-left: calc((100% - 380px - var(--w)) / 2);
-    padding-top: 28px;
-  }
-  #inspector {
-    top: 69px;
-    height: calc(100dvh - 69px);
-    box-shadow: none;
-  }
-  .inspecting #feature {
-    grid-template-columns: 1fr;
-  }
-  .inspecting .stage {
-    min-height: 0;
-  }
-  .inspecting .info {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(290px, 42%);
-    column-gap: 24px;
-    align-items: center;
-    padding: 14px 24px 20px;
-  }
-  .inspecting .info > .line {
-    grid-column: 1/-1;
-  }
-  .inspecting .info h2 {
-    grid-column: 1;
-    margin: 5px 0;
-    font-size: 23px;
-  }
-  .inspecting #spec,
-  .inspecting #detail,
-  .inspecting #estimate {
-    grid-column: 1;
-    margin-top: 3px;
-  }
-  .inspecting #progress,
-  .inspecting #film,
-  .inspecting #steps {
-    grid-column: 2;
-    grid-row: 2/5;
-    margin: 0;
-  }
-  .inspecting #actions {
-    grid-column: 1/-1;
-    padding-top: 12px;
-  }
-  .inspecting #actions .primary {
-    width: auto;
-    order: 1;
-    margin-left: auto;
-    padding-inline: 22px;
-  }
-  .inspecting #actions .more:not(.primary) {
-    margin-left: -5px;
-    font-size: 20px;
-  }
-  .inspecting #actions button:not(.primary) {
-    font-size: 13px;
-  }
-}
-@media (max-width: 1099px) {
-  body.inspecting {
-    overflow: hidden;
-  }
-  #inspector {
-    width: min(100%, 420px);
-  }
 }

@@ -28,9 +28,47 @@ let state,
   revision = 0,
   polling = false,
   posting = false
+const compact = matchMedia('(max-width: 899px)')
+function library(open) {
+  $('#library').hidden = !open
+  $('#libraryToggle').setAttribute('aria-expanded', open)
+}
+function restoreLibrary() {
+  let closed = false
+  try { closed = localStorage.getItem('farm:library') === 'closed' } catch {}
+  library(!compact.matches && !closed)
+}
+restoreLibrary()
+compact.onchange = restoreLibrary
+$('#libraryToggle').onclick = () => {
+  const open = $('#library').hidden
+  library(open)
+  if (compact.matches && open) $('#library').scrollIntoView({ block: 'start' })
+  if (!compact.matches) {
+    try { localStorage.setItem('farm:library', open ? 'open' : 'closed') } catch {}
+  }
+}
+function dock(panel) {
+  for (const other of document.querySelectorAll('#tools dialog[open]'))
+    if (other !== panel && other.id !== 'upload' && panel.id !== 'error') other.close()
+  if (!panel.open) {
+    const trigger = document.activeElement
+    panel.addEventListener('close', () => {
+      if (trigger.isConnected && document.activeElement === document.body) trigger.focus({ preventScroll: true })
+    }, { once: true })
+    panel.show()
+  }
+  panel.scrollIntoView({ block: 'nearest' })
+}
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('#menu:popover-open, #changed:popover-open')) return
+  const panel = $('#error[open]') || $('#tools dialog[open]:not(#upload)') || $('#upload[open]')
+  if (panel?.id === 'upload') $('#abort').click()
+  else panel?.close()
+})
 function error(message) {
   put('#error p', message)
-  $('#error').showModal()
+  dock($('#error'))
 }
 async function request(path, options) {
   const response = await fetch(path, options)
@@ -61,6 +99,12 @@ async function post(path, body = {}, sheet) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
+    if (path === '/api/jobs' || /\/(retry|full)$/.test(path)) {
+      picked = null
+      endVideo()
+      if (compact.matches) library(false)
+      $('main').scrollTop = 0
+    }
     sheet?.close()
     update(data)
     return true
@@ -75,7 +119,7 @@ function confirmAction(title, reason, action, path) {
   put('#reason', reason)
   put('#yes', action)
   $('#yes').onclick = () => post(path, {}, $('#confirm'))
-  $('#confirm').showModal()
+  dock($('#confirm'))
 }
 for (const button of document.querySelectorAll('.close'))
   button.onclick = () => button.closest('dialog').close()
@@ -87,10 +131,15 @@ $('#stop').onclick = () =>
     '/api/gpu/stop',
   )
 $('#pause').onclick = () => post('/api/queue', { running: !state.queue_running })
-$('#player').onclose = () => {
-  $('video').removeAttribute('src')
-  $('video').load()
+function endVideo() {
+  const video = $('video')
+  if (video.hidden) return
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+  video.hidden = $('#endVideo').hidden = true
 }
+$('#endVideo').onclick = endVideo
 function button(parent, text, action, label) {
   const b = document.createElement('button')
   b.textContent = text
@@ -114,6 +163,8 @@ const bubbles = [menu, $('#changed')]
 let openedAt // a page still settling from a scroll must not close it
 addEventListener('scroll', () => Math.abs(scrollY - openedAt) > 4 && bubbles.forEach((x) => x.hidePopover()))
 addEventListener('resize', () => bubbles.forEach((x) => x.hidePopover()))
+for (const pane of [$('main'), $('#library')])
+  pane.addEventListener('scroll', () => bubbles.forEach((x) => x.hidePopover()))
 // `b` opens `pop`. The browser opens and closes it, after this click.
 function opens(b, pop, width, rows, fill) {
   b.popoverTargetElement = pop
@@ -169,7 +220,6 @@ let toastTimer
 function toast(text, undo) {
   const box = $('#toast'),
     b = box.querySelector('button')
-  ;($('#inspector:modal') || document.body).append(box) // a modal sheet blocks everything outside it
   box.querySelector('span').textContent = text
   b.hidden = !undo
   b.onclick = () => {
@@ -188,7 +238,7 @@ function rename(j) {
     e.preventDefault()
     post(url(j) + '/rename', { name: input.value }, $('#rename'))
   }
-  $('#rename').showModal()
+  dock($('#rename'))
   input.select()
 }
 async function remove(j) {
@@ -198,7 +248,9 @@ async function remove(j) {
 const look = ({ file_id, settings: s }) =>
   JSON.stringify([file_id, s.engine || 'CYCLES', s.gpu, s.height, s.samples, s.fps, Object.entries(s.changes || {}).sort()])
 // Asks before hours of paid work. `run` gets the job name; resolves to false when nothing was started.
+let pendingLaunch
 function launch(plan, run, test) {
+  pendingLaunch?.(false)
   const { settings: s, frames } = plan
   // The test this was started from, or else the newest one that looks the same
   const tested =
@@ -209,7 +261,7 @@ function launch(plan, run, test) {
   const units = seconds && rate && (seconds * rate) / 3600
   const left = state.account.units == null || !units ? null : state.account.units - units
   put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
-  put('#lspec', [fmt(frames) + ' frames', s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
+  put('#lspec', [test ? 'Current settings' : 'Saved test settings', fmt(frames) + ' frames', s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
   put('#lcost', tested ? 'About ' + time(seconds) + (units ? ' and ' + fmt(Math.round(units * 10) / 10) + ' units.' : '.') + (left > 0 ? ' You would have about ' + fmt(Math.round(left)) + ' left.' : '') : '')
   put(
     '#lwarn',
@@ -228,25 +280,32 @@ function launch(plan, run, test) {
     form = box.querySelector('form')
   form.elements.name.value = plan.name
   return new Promise((done) => {
-    let going = false
-    box.onclose = () => going || done(false)
+    pendingLaunch = done
+    box.onclose = () => {
+      // Close events are asynchronous. Another plan may already be on screen.
+      if (!box.open && pendingLaunch === done) {
+        pendingLaunch = null
+        done(false)
+      }
+    }
     form.onsubmit = async (e) => {
       e.preventDefault()
       const kind = e.submitter?.value // Enter uses the first visible button, so never the expensive one untested
-      going = true
+      if (!box.open || pendingLaunch !== done) return
+      pendingLaunch = null
       box.close()
       done(await (kind === 'test' ? test : run)(form.elements.name.value.trim() || plan.name))
     }
-    box.showModal()
+    dock(box)
+    $('#lt').focus({ preventScroll: true })
   })
 }
-const fullName = (j) => (j.settings.video === false ? 'Render all frames' : 'Render full video')
+const fullName = (j) => (j.settings.video === false ? 'Render frames with test settings' : 'Render video with test settings')
 function play(j) {
+  selectJob(j.id)
   $('video').src = url(j) + '/video'
-  $('#player').showModal()
-  $('video')
-    .play()
-    .catch(() => {})
+  $('video').hidden = $('#endVideo').hidden = false
+  $('video').play().catch(() => {})
 }
 function actions(parent, j) {
   const act = (name) => () => post(url(j) + '/' + name)
@@ -270,6 +329,8 @@ function actions(parent, j) {
     }
     more(parent, j, items)
   } else if (!past(j)) {
+    if (hero && j.status !== 'finishing')
+      button(parent, 'Cancel and adjust…', () => adjust(j))
     button(parent, 'Cancel', () =>
       confirmAction(
         'Cancel “' + j.name + '”?',
@@ -287,7 +348,7 @@ function actions(parent, j) {
           ? [fullName(j), () => launch({ ...j, frames: j.output_total, samples: j.settings.samples }, (name) => post(url(j) + '/full', { name }))]
           : j.video && ['Play video', () => play(j)]
     if (main) button(parent, ...main).classList.toggle('primary', hero)
-    if (hero) button(parent, 'Edit settings', () => inspector.edit(j))
+    if (hero) button(parent, 'Use these settings', () => inspector.edit(j))
     else items.push(['Edit settings', () => inspector.edit(j)])
     if (j.output_dir) {
       if (main) items.push(['Show in Finder', act('reveal')])
@@ -311,7 +372,7 @@ function actions(parent, j) {
 function spec(j) {
   const s = j.settings
   return [
-    j.kind === 'test' && '5-frame test',
+    j.kind === 'test' && j.frames_total + '-frame test',
     s.engine === 'EEVEE' ? 'EEVEE' : 'Cycles',
     s.gpu,
     j.width && j.height ? j.width + ' × ' + j.height : s.height && s.height + 'p',
@@ -366,7 +427,7 @@ let selected, current, pending
 function preview(src) {
   const img = $('#picture')
   if (!src || pending === src) return
-  if (!src.startsWith('/api/jobs/')) return
+  if (!src.startsWith('/api/jobs/') && !src.startsWith('data:image/jpeg;base64,')) return
   if (img.getAttribute('src') === src) {
     pending = null
     return
@@ -401,6 +462,9 @@ function filmstrip(parent, j, choose) {
     img.alt = ''
     img.src = frame(j, n)
     b.append(img)
+    const caption = document.createElement('span')
+    caption.textContent = n
+    b.append(caption)
     b.setAttribute('aria-pressed', n === j.frame_numbers.at(-1))
   }
 }
@@ -427,6 +491,7 @@ function feature(j) {
   const waiting = j.status === 'queued'
   if (current !== signature(j)) {
     const changedJob = !current || JSON.parse(current)[0] !== j.id
+    endVideo()
     current = signature(j)
     selected = pending = null
     if (changedJob || !j.latest) {
@@ -441,7 +506,9 @@ function feature(j) {
     changes($('#spec'), j)
     if (j.kind === 'test' && j.status === 'done')
       filmstrip($('#film'), j, (n) => {
+        endVideo()
         selected = frame(j, n)
+        put('#liveCaption', 'Frame ' + n)
         preview(selected)
       })
   }
@@ -449,11 +516,19 @@ function feature(j) {
     '#waiting',
     j.latest ? 'Loading frame…' : active ? 'Waiting for the first frame…' : waiting ? 'Not started yet' : 'No frame available',
   )
-  preview(selected || j.latest)
-  put('#status', waiting ? (state.queue_running ? 'Waiting' : 'Paused') : labels[j.status])
+  const perf = active ? state.performance || {} : {}
+  const draft = !j.latest && perf.jpeg
+  const src = selected || j.latest
+  preview(src || (draft && 'data:image/jpeg;base64,' + perf.jpeg))
+  put('#liveCaption', draft ? 'Draft · ' + perf.draft + (perf.draft === 1 ? ' sample' : ' samples') :
+    src ? 'Frame ' + Number(src.split('/').pop().split('.')[0]) : '')
+  const p = perf.progress
+  put('#sample', p ? 'Rendering frame ' + p.frame + (p.draft ? ' · Draft' : '') +
+    (p.total ? ' · Sample ' + p.current + ' / ' + p.total : '') : '')
+  put('#status', waiting ? (state.queue_running ? 'Waiting' : 'Paused') : p ? 'Rendering' : labels[j.status])
   $('#status').className = active ? 'live' : j.status
   put('#title', j.name.replaceAll('_', '_\u200b'))
-  const preparing = j.status === 'preparing'
+  const preparing = j.status === 'preparing' && !p
   $('#progress').hidden = !active || preparing
   steps(preparing && j.note !== 'Stopping' ? j.step : null)
   const pct = j.frames_total ? (100 * j.frames_done) / j.frames_total : 0
@@ -483,6 +558,16 @@ function feature(j) {
   $('#detail').className = j.error ? 'failed' : ''
   put('#estimate', estimate(j))
 }
+let picked
+function selectJob(id) {
+  for (const panel of document.querySelectorAll('#tools dialog[open]:not(#upload)')) panel.close()
+  picked = id
+  endVideo()
+  if (compact.matches) library(false)
+  update(state)
+  $('main').scrollTop = 0
+  if (compact.matches) $('main').scrollIntoView({ block: 'start' })
+}
 function rows(parent, list) {
   const old = new Map([...parent.children].map((row) => [row.dataset.key, row]))
   list.forEach((j, i) => {
@@ -490,51 +575,46 @@ function rows(parent, list) {
     let row = old.get(key)
     if (!row) {
       row = document.createElement('article')
-      row.className = 'row'
+      row.className = 'jobRow'
       row.dataset.key = key
-      row.innerHTML =
-        '<svg><use href="#cube"/></svg><div class="meta"><h3></h3><p></p><p></p><p></p></div><div class="controls"></div>'
-      row.querySelector('h3').textContent = j.name.replaceAll('_', '_\u200b')
-      row.querySelector('p').textContent = [j.status !== 'done' && labels[j.status], spec(j)]
-        .filter(Boolean)
-        .join('\u00a0· ') + (j.diff?.length ? '\u00a0· ' : '')
-      changes(row.querySelector('p'), j)
-      actions(row.lastElementChild, j)
-      if (j.kind === 'test' && j.status === 'done') {
-        const strip = document.createElement('div')
-        strip.className = 'strip'
-        row.querySelector('.meta').append(strip)
-        filmstrip(strip, j, (n) => {
-          $('#still img').src = frame(j, n)
-          $('#still').showModal()
-        })
+      const pick = button(row, '', () => selectJob(j.id))
+      pick.className = 'jobPick'
+      pick.innerHTML = '<svg><use href="#cube"/></svg><span><strong></strong><small></small><small></small></span>'
+      pick.title = j.name
+      pick.querySelector('strong').textContent = j.name
+      const lines = pick.querySelectorAll('small')
+      lines[0].textContent = [j.kind === 'test' ? 'Test' : 'Full', j.settings.engine === 'EEVEE' ? 'EEVEE' : 'Cycles', j.settings.gpu].join(' · ')
+      lines[1].textContent = j.status === 'done' ? finished(j).split('\u00a0·')[0] : labels[j.status]
+      if (j.status === 'queued') {
+        const controls = document.createElement('div')
+        controls.className = 'controls'
+        actions(controls, j)
+        row.append(controls)
       }
     }
     old.delete(key)
-    const thumb = row.querySelector('img.thumb')
+    const pick = row.firstElementChild
+    pick.setAttribute('aria-pressed', j.id === hero?.id)
     if (j.latest?.startsWith('/api/jobs/')) {
-      const image = thumb || new Image()
-      if (!thumb) {
-        image.className = 'thumb'
-        image.alt = ''
-        row.prepend(image)
-      }
-      if (image.getAttribute('src') !== j.latest) image.src = j.latest
-    } else thumb?.remove()
-    const [, when, note] = row.querySelectorAll('p')
-    const text = [finished(j), estimate(j).replaceAll(' ', '\u00a0')].filter(Boolean).join('\u00a0· ')
-    if (when.textContent !== text) when.textContent = text
-    note.textContent = j.error || (j.status === 'queued' && j.note) || ''
-    note.className = j.error ? 'failed' : ''
+      const img = pick.querySelector('img') || new Image()
+      img.alt = ''
+      img.loading = 'lazy'
+      if (!img.parentNode) pick.prepend(img)
+      if (img.getAttribute('src') !== j.latest) img.src = j.latest
+    }
     if (j.status === 'queued') {
+      const note = j.note || 'Waiting'
+      const label = pick.querySelector('small:last-child')
+      if (label.textContent !== note) label.textContent = note
+      label.classList.add('reason')
       const buttons = row.querySelectorAll('.controls button')
       buttons[0].disabled = i === 0
       buttons[1].disabled = i === list.length - 1
     }
     if (parent.children[i] !== row) {
-      const focus = row.contains(document.activeElement) && document.activeElement
+      const focused = row.contains(document.activeElement) && document.activeElement
       parent.insertBefore(row, parent.children[i] || null)
-      if (focus) focus.focus({ preventScroll: true })
+      if (focused) focused.focus({ preventScroll: true })
     }
   })
   old.forEach((row) => row.remove())
@@ -563,7 +643,7 @@ function notes(list) {
     }),
   )
 }
-// One blue button at a time: the page's own next step, or Test after a setting changes
+// Keep the primary action with the settings it will use.
 function emphasis() {
   const job = $('#feature').hidden ? null : hero
   start()
@@ -594,46 +674,18 @@ for (const [key, label] of Object.entries(sensors)) {
   box.append(meter)
   $('#sensors').append(box)
 }
-let watching
-$('#watch').onclick = () => {
-  watching = state.jobs.find((j) => ['preparing', 'rendering'].includes(j.status))?.id
-  if (!watching) return
-  $('#live').showModal()
-  livePreview(state.jobs.find((j) => j.id === watching), state.performance || {})
-}
-$('#adjust').onclick = () => {
-  const job = state.jobs.find((j) => j.id === watching)
-  if (!job) return
+$('#watch').onclick = () => selectJob(null)
+function adjust(job) {
   confirmAction('Cancel this render?', 'Completed frames will be kept. The next queued job can start while you adjust settings.', 'Cancel and adjust', url(job) + '/cancel')
   $('#yes').onclick = async () => {
-    if (await post(url(job) + '/cancel', {}, $('#confirm'))) {
-      $('#live').close()
-      inspector.edit(job)
-    }
+    if (await post(url(job) + '/cancel', {}, $('#confirm'))) inspector.edit(job)
   }
-}
-function livePreview(job, perf) {
-  if (!job) return $('#live').close()
-  const running = ['preparing', 'rendering'].includes(job.status)
-  const img = $('#live img')
-  const draft = !job.latest && perf.jpeg
-  const src = job.latest || (draft && 'data:image/jpeg;base64,' + perf.jpeg)
-  if (src && img.getAttribute('src') !== src) img.src = src
-  img.hidden = !src
-  $('#liveWait').hidden = !!src
-  put('#liveWait', running ? (job.settings.preview ? 'Waiting for a draft…' : 'Waiting for the first completed frame…') : labels[job.status])
-  put('#liveCaption', draft ? 'Draft · ' + perf.draft + (perf.draft === 1 ? ' sample' : ' samples') :
-    job.latest ? 'Completed frame ' + Number(job.latest.split('/').pop().split('.')[0]) : job.name)
-  const p = perf.progress
-  put('#sample', running && p ? 'Frame ' + p.frame + (p.draft ? ' · Draft' : '') +
-    (p.total ? ' · Sample ' + p.current + ' / ' + p.total : ' · Rendering') : labels[job.status])
-  $('#adjust').hidden = !running || job.note === 'Stopping'
 }
 function monitor(data, active) {
   const perf = data.performance || {}
   const visible = active && active.status !== 'finishing' && data.mode === 'colab'
   $('#monitor').hidden = !visible
-  if ($('#live').open) livePreview(data.jobs.find((j) => j.id === watching), active?.id === watching ? perf : {})
+  $('#watch').hidden = !active || hero?.id === active.id
   if (!visible) return
   const age = perf.sampled && Math.max(0, Date.now() / 1000 - perf.sampled)
   put('#age', age == null ? 'Waiting for readings…' : 'Updated ' + time(age) + ' ago')
@@ -671,14 +723,18 @@ function update(data) {
   $('#gpu').className = trouble ? 'bad' : g.state === 'off' ? '' : 'on'
   put('#balance', fmt(a.units) + ' units left' + (a.rate > 0 ? ' · ' + fmt(a.rate) + '/h' : ''))
   const active = jobs.find((j) => ['preparing', 'rendering', 'finishing'].includes(j.status))
-  monitor(data, active)
   const queued = jobs.filter((j) => j.status === 'queued')
-  inspector.sync()
   const history = jobs
     .filter(past)
     .sort((x, y) => y.finished - x.finished)
   const next = !active && queued[0]?.note ? queued[0] : null // waiting for a GPU or paused: say so at the top
-  hero = active || next || history.shift()
+  if (picked && !jobs.some((j) => j.id === picked)) picked = null
+  const draft = inspector.file()
+  const fresh = draft && !jobs.some((j) => j.file_id === draft.file_id)
+  hero = jobs.find((j) => j.id === picked) || active || next || (!fresh && (queued[0] || history[0]))
+  inspector.sync(hero?.file_id)
+  monitor(data, active)
+  rows($('#running'), active ? [active] : [])
   notes([
     trouble && ['bad', trouble],
     !a.connected && ['warn', 'Colab account disconnected.'],
@@ -692,18 +748,17 @@ function update(data) {
     a.other_sessions > 0 && ['warn', 'Another Colab session is running.'],
   ])
   $('#empty').hidden = !!hero
-  $('#empty').classList.toggle('compact', queued.length > 0)
+  $('#empty').classList.toggle('compact', queued.length > 0 && !fresh)
   $('#feature').hidden = !hero
   if (hero) feature(hero)
   else {
+    endVideo()
     current = pending = null
     put('title', 'Nimbus')
   }
-  $('#queue').hidden = !jobs.length && data.queue_running
-  const others = queued.filter((j) => j !== next)
-  put('#total', others.length)
+  put('#total', queued.length + Number(!!active))
   put('#pause', data.queue_running ? 'Pause queue' : 'Resume queue')
-  $('#pause').hidden = !!next && !data.queue_running // the job at the top has this button
+  $('#pause').hidden = !active && !queued.length && data.queue_running
   const enough = a.units == null || a.units > prefs.reserve_units
   $('#pause').className = !data.queue_running && queued.length && enough && !next ? 'primary' : ''
   put(
@@ -712,14 +767,11 @@ function update(data) {
       ? active
         ? 'The queue will pause after this job.'
         : 'Queue paused.'
-      : others.length
-        ? ''
-        : next
-          ? 'No other jobs waiting.'
-          : 'No jobs waiting. Drop a .blend file to add one.',
+      : queued.length || active ? '' : 'No jobs waiting.',
   )
-  rows($('#jobs'), others)
-  $('#history').hidden = !history.length
+  rows($('#jobs'), queued)
+  $('#noHistory').hidden = !!history.length
+  put('#historyCount', history.length)
   rows($('#past'), history)
   for (const x of bubbles) if (x.opener && !x.opener.isConnected) x.hidePopover()
   emphasis()
@@ -728,7 +780,7 @@ const prefs = $('#prefs form')
 $('#preferences').onclick = () => {
   if (!state) return error('Waiting for the local server.')
   for (const input of prefs.querySelectorAll('input')) input.value = state.prefs[input.name]
-  $('#prefs').showModal()
+  dock($('#prefs'))
 }
 prefs.onsubmit = (e) => {
   e.preventDefault()
@@ -757,7 +809,8 @@ const inspector = createInspector({
   changed: emphasis,
 })
 function upload(file) {
-  if (!file || $('dialog[open]:not(#inspector)')) return
+  if (!file || $('#upload').open) return
+  if ($('#tools dialog[open]')) return toast('Finish or close the open form before adding a file.')
   if (!state) return error('Waiting for the local server.')
   if (!/\.blend$/i.test(file.name)) return error('Choose a .blend file.')
   const dialog = $('#upload')
@@ -765,7 +818,7 @@ function upload(file) {
   meter.value = 0
   put('#phase', 'Uploading…')
   put('#filename', file.name)
-  dialog.showModal()
+  dock(dialog)
   const xhr = new XMLHttpRequest()
   xhr.open('POST', '/api/files?name=' + encodeURIComponent(file.name))
   xhr.responseType = 'json'
@@ -779,7 +832,11 @@ function upload(file) {
   xhr.onload = () => {
     dialog.close()
     if (xhr.status >= 400 || !xhr.response) error(xhr.response?.error || 'Could not read this file.')
-    else inspector.add(xhr.response)
+    else {
+      picked = null
+      inspector.add(xhr.response)
+      update(state)
+    }
   }
   xhr.onerror = () => {
     dialog.close()
