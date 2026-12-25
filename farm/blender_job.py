@@ -1,5 +1,16 @@
 """Runs inside Blender on the Colab machine: applies a job's settings and renders its frames. Never run it on the Mac."""
-import json, os, re, sys, time
+import json, os, re, subprocess, sys, time
+
+WEIGHTS = "/usr/share/nvidia/nvoptix.bin"
+# Colab has the OptiX libraries but not the denoiser's weights. They ship in the driver's graphics package.
+FETCH_WEIGHTS = """set -e
+D=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
+pkg=libnvidia-gl-${D%%.*}
+ver=$(apt-cache madison "$pkg" | awk -v d="$D-" 'index($3,d)==1 {print $3;exit}')
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" && apt-get download "$pkg=$ver" && dpkg-deb --fsys-tarfile ./*.deb | tar -x -C / ./usr/share/nvidia/nvoptix.bin
+"""
 
 
 def prepare(s, spec):
@@ -29,6 +40,9 @@ def use_gpu(bpy, s, changes):
     else: sys.exit("Error: Blender found no GPU on this machine.")     # the CPU would burn units for hours
     for d in p.devices: d.use = d.type == kind
     s.cycles.device = "GPU"
+    if s.cycles.use_denoising and s.cycles.denoiser == "OPTIX" and not os.path.exists(WEIGHTS):
+        if subprocess.run(["bash", "-c", FETCH_WEIGHTS]).returncode:
+            sys.exit("Error: The OptiX denoiser could not be set up. Choose OpenImageDenoise.")
     # Files often leave this off, and Colab's 2-thread CPU then spends ~75% of each frame denoising. Same picture on the GPU.
     if "cycles/denoising_use_gpu" not in changes: s.cycles.denoising_use_gpu = True
 

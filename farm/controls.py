@@ -109,7 +109,7 @@ def _options(o, p, prop):
         names = ast.literal_eval("[" + str(e).split("not found in (", 1)[1].rsplit(")", 1)[0] + "]")
         known = {x["value"]: x for x in out}; out = [known.get(n, {"value": n, "label": n, "help": ""}) for n in names]
     if p == "denoiser":                     # this Mac has no OptiX, the Colab GPUs do
-        out = [{"value": "OPENIMAGEDENOISE", "label": "OpenImageDenoise", "help": "Best quality"}, {"value": "OPTIX", "label": "OptiX", "help": "Faster on NVIDIA GPUs"}]
+        out = [{"value": "OPENIMAGEDENOISE", "label": "OpenImageDenoise", "help": "Best quality"}, {"value": "OPTIX", "label": "OptiX", "help": "Slightly faster denoising, a little grainier on fine detail"}]
     return out
 
 
