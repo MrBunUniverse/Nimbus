@@ -336,14 +336,14 @@ function actions(parent, j) {
     if (hero && j.status !== 'finishing')
       button(parent, 'Cancel and adjust…', () => adjust(j))
     if (hero) button(parent, 'Open frames folder', act('reveal'))
-    button(parent, 'Cancel', () =>
+    button(parent, 'Cancel render', () =>
       confirmAction(
         'Cancel “' + j.name + '”?',
         'Rendered frames will be kept.',
-        'Cancel job',
+        'Yes, cancel render',
         url(j) + '/cancel',
       ),
-    )
+    ).className = 'danger'
   } else {
     const items = []
     const main =
