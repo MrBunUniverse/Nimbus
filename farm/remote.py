@@ -34,6 +34,8 @@ export LD_LIBRARY_PATH=$PWD/gl/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
 export __EGL_VENDOR_LIBRARY_FILENAMES=$PWD/gl/usr/share/glvnd/egl_vendor.d/10_nvidia.json
 exec "$@"
 """
+# Cycles only needs those libraries to composite on the GPU ($0 is the script above), so without them it renders as before.
+CYCLES_GL = 'if bash -c "$0" nimbus true; then exec bash -c "$0" nimbus "$1" --gpu-backend opengl "${@:2}"; fi; exec "$@"'
 process, deadline, watcher = None, None, None
 gpu_samples, sampler = [], None
 
@@ -85,6 +87,8 @@ def start(spec):
     cmd = [BLENDER, "-b", "--factory-startup", "--disable-autoexec"]
     if spec.get("engine") in ("EEVEE", "WORKBENCH"):
         cmd = ["bash", "-c", EEVEE, "nimbus", *cmd, "--gpu-backend", "opengl"]
+    else:
+        cmd = ["bash", "-c", CYCLES_GL, EEVEE, *cmd]
     cmd.extend([os.path.join(ROOT, spec["blend"]), "--python-exit-code", "1",
                 "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT])
     with open(os.path.join(ROOT, "log.txt"), "w") as log:
