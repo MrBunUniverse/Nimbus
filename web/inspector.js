@@ -297,6 +297,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       ? 'Editing the waiting job “' + editing.name + '”'
       : p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
+    $('#one').hidden = !!editing
+    if ($('#frameNo').value === '') $('#frameNo').value = settings().frame_start
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
   }
@@ -628,6 +630,11 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     set((r) => r.c.value)
     toast('All settings reset.', () => rows.get('gpu') === [...old.keys()][0] && set((r) => old.get(r)))
   }
+  $('#frameNo').onkeydown = (e) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault() // Enter would otherwise press Test
+    $('#single').click()
+  }
   form.onsubmit = async (e) => {
     e.preventDefault()
     if (document.activeElement?.type === 'number') document.activeElement.blur()
@@ -649,6 +656,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         file_id: file.file_id,
         name: name || file.name.replace(/\.blend$/i, ''),
         kind: e.submitter?.value || 'test',
+        frame: $('#frameNo').valueAsNumber,
         settings: values,
       },
       plan(),
