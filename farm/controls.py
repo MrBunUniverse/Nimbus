@@ -165,6 +165,8 @@ def describe(s):
         secs = [{"label": x[0], "show": x[2] if len(x) > 2 else None, "items": [i for i in x[1] if i]} for x in secs]
         secs = [x for x in secs if x["items"]]
         if secs: groups.append({"id": gid, "label": label, "sections": secs})
+    for i in (i for g in groups for x in g["sections"] for i in x["items"]):
+        if i["id"] == "cycles/denoising_use_gpu": i["value"] = True    # Nimbus's default, whatever the file says (see use_gpu)
     return groups
 
 

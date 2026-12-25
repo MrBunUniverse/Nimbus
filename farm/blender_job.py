@@ -20,7 +20,7 @@ def prepare(s, spec):
     return lambda n: min(spec["frame_start"] + (n - 1) * step, spec["frame_end"])
 
 
-def use_gpu(bpy, s):
+def use_gpu(bpy, s, changes):
     p = bpy.context.preferences.addons["cycles"].preferences
     for kind in ("OPTIX", "CUDA"):
         try: p.compute_device_type = kind; p.get_devices()
@@ -29,6 +29,8 @@ def use_gpu(bpy, s):
     else: sys.exit("Error: Blender found no GPU on this machine.")     # the CPU would burn units for hours
     for d in p.devices: d.use = d.type == kind
     s.cycles.device = "GPU"
+    # Files often leave this off, and Colab's 2-thread CPU then spends ~75% of each frame denoising. Same picture on the GPU.
+    if "cycles/denoising_use_gpu" not in changes: s.cycles.denoising_use_gpu = True
 
 
 def render_frames(bpy, s, spec, at, out):
@@ -84,7 +86,7 @@ def main():
     job, out = sys.argv[-2:]
     with open(job) as f: spec = json.load(f)
     s = bpy.context.scene; at = prepare(s, spec)
-    if s.render.engine == "CYCLES": use_gpu(bpy, s)
+    if s.render.engine == "CYCLES": use_gpu(bpy, s, spec["changes"])
     else:
         import gpu
         gpu.init()
