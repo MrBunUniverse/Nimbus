@@ -93,6 +93,8 @@ def test_frames(total):
 class Farm:
     def __init__(self, data, worker, ffmpeg="ffmpeg"):
         self.data, self.worker, self.ffmpeg = os.path.abspath(data), worker, ffmpeg
+        # started from an app, PATH has no Homebrew
+        self.ffmpeg = shutil.which(ffmpeg) or shutil.which(ffmpeg, path="/opt/homebrew/bin:/usr/local/bin") or ffmpeg
         for d in ("files", "output"): os.makedirs(os.path.join(self.data, d), exist_ok=True)
         self.path = os.path.join(self.data, "state.json")
         self.cv = threading.Condition(threading.RLock())
