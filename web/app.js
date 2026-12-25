@@ -43,13 +43,15 @@ restoreLibrary()
 compact.onchange = restoreLibrary
 $('#libraryToggle').onclick = () => {
   const open = $('#library').hidden
+  if (compact.matches && open) inspector.hide()
   library(open)
-  if (compact.matches && open) $('#library').scrollIntoView({ block: 'start' })
   if (!compact.matches) {
     try { localStorage.setItem('farm:library', open ? 'open' : 'closed') } catch {}
   }
 }
+$('#views').onclick = () => { library(false); inspector.hide() }
 function dock(panel) {
+  if (compact.matches) $('#views').click() // forms and errors live in the main view
   for (const other of document.querySelectorAll('#tools dialog[open]'))
     if (other !== panel && other.id !== 'upload' && panel.id !== 'error') other.close()
   if (!panel.open) {
@@ -301,7 +303,7 @@ function launch(plan, run, test) {
     $('#lt').focus({ preventScroll: true })
   })
 }
-const fullName = (j) => (j.settings.video === false ? 'Render frames with test settings' : 'Render video with test settings')
+const fullName = (j) => (j.settings.video === false ? 'Render all frames from this test' : 'Render video from this test')
 function play(j) {
   selectJob(j.id)
   $('video').src = url(j) + '/video'
@@ -567,7 +569,7 @@ function selectJob(id) {
   if (compact.matches) library(false)
   update(state)
   $('main').scrollTop = 0
-  if (compact.matches) $('main').scrollIntoView({ block: 'start' })
+  if (compact.matches) inspector.hide()
 }
 function rows(parent, list) {
   const old = new Map([...parent.children].map((row) => [row.dataset.key, row]))
@@ -601,7 +603,10 @@ function rows(parent, list) {
       img.alt = ''
       img.loading = 'lazy'
       if (!img.parentNode) pick.prepend(img)
-      if (img.getAttribute('src') !== j.latest) img.src = j.latest
+      // a finished test ends on the last frame, often a fade to white: show the middle one
+      const middle = j.kind === 'test' && j.status === 'done' && j.frame_numbers?.[j.frame_numbers.length >> 1]
+      const src = middle ? j.latest.replace(/\d+\.png$/, middle + '.png') : j.latest
+      if (img.getAttribute('src') !== src) img.src = src
     }
     if (j.status === 'queued') {
       const note = j.note || 'Waiting'
@@ -655,6 +660,19 @@ function emphasis() {
         (!!job && !!$('#actions .primary') && (job.status === 'queued' || inspector.matches(job)))),
   )
   document.body.classList.toggle('resume', $('#pause').className === 'primary')
+  forecast()
+}
+// What the settings on screen would cost, next to the button that spends it
+function forecast() {
+  const plan = state && inspector.plan()
+  if (!plan) return
+  const test = state.jobs.findLast((j) => j.status === 'done' && j.sec_per_frame && inspector.matches(j))
+  const seconds = test && test.sec_per_frame * plan.frames
+  const rate = test && state.gpus.find((g) => g.id === test.settings.gpu)?.rate
+  put('#forecast', test
+    ? 'Full render ≈ ' + time(seconds) + (rate ? ' · ' + fmt(Math.round((seconds * rate) / 360) / 10) + ' units' : '')
+    : 'Test 5 frames to see time and cost.')
+  $('#forecast').classList.toggle('unknown', !test)
 }
 let hero
 // What the page says before there is a job
@@ -746,7 +764,7 @@ function update(data) {
       ],
     data.disk_free_gb != null &&
       data.disk_free_gb < 5 && ['warn', 'Low disk space. ' + fmt(data.disk_free_gb) + ' GB free.'],
-    a.other_sessions > 0 && ['warn', 'Another Colab session is running.'],
+    a.other_sessions > 0 && ['warn', 'Another Colab session is running outside Nimbus. It can use units.'],
   ])
   $('#empty').hidden = !!hero
   $('#empty').classList.toggle('compact', queued.length > 0 && !fresh)

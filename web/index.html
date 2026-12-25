@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Nimbus</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="fonts/font.css" />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
     <link rel="stylesheet" href="inspector.css" />
@@ -22,6 +21,7 @@
         <h1>
           <svg><use href="#cube" /></svg>Nimbus
         </h1>
+        <button id="views" type="button">View</button>
         <button id="libraryToggle" aria-controls="library" aria-expanded="true" title="Toggle jobs">
           <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg>Jobs
         </button>
@@ -169,7 +169,7 @@
       <dialog id="inspector" aria-label="Render settings">
         <div class="line rail">
           <div>
-            <span class="railLabel">Render settings</span>
+            <span class="railLabel">Next job</span>
             <h2 id="sceneName" tabindex="-1" autofocus></h2>
             <p id="next"></p>
           </div>
@@ -195,6 +195,7 @@
             <div class="line">
               <span id="changes"></span><button type="button" id="reset">Reset all</button>
             </div>
+            <p id="forecast"></p>
             <footer>
               <button class="primary" value="test" id="test">Test 5 frames</button
               ><button value="full" id="full">Render full video</button>

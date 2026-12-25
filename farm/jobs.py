@@ -176,7 +176,10 @@ class Farm:
     def file(self, fid):
         with self.cv:
             if fid not in self.files: raise BadRequest("Add the Blender file again.")
-            with open(self._controls(fid)) as h: return {**self.files[fid], "controls": json.load(h)}
+            with open(self._controls(fid)) as h: controls = json.load(h)
+            # Nimbus's default, whatever the file says (see use_gpu). Set on read, so older uploads show it too.
+            if d := items(controls).get("cycles/denoising_use_gpu"): d["value"] = True
+            return {**self.files[fid], "controls": controls}
 
     def blend(self, fid): return os.path.join(self.data, "files", fid + ".blend")
 

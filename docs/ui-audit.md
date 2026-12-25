@@ -1,6 +1,6 @@
 # Nimbus UI audit and redesign direction
 
-Checked 2026-12-25 in the running app at 1440×900 and 390×844. No redesign has been made yet.
+Checked 2026-12-25 in the running app at 1440×900 and 390×844, before the redesign. The blue H3 Studio-style redesign followed the same day.
 Not checked: tablet width, drag and drop, a live render, Preferences, keyboard and screen reader use.
 
 ## Fix first

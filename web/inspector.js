@@ -28,23 +28,22 @@ function save(key, value) {
 }
 // A saved value can outlive the option or range it came from, if the file was changed since.
 function fits(c, v) {
-  if (v == null) return false
+  if (v == null || c.animated) return false
   if (c.type === 'enum') return c.options.some((o) => o.value === v)
   return !(v < (c.min ?? -Infinity) || v > (c.max ?? Infinity))
 }
 // Which tab each group belongs to. A group the page does not know goes to Render.
 const TABS = [
   ['render', 'Render'],
-  ['camera', 'Camera', 'camera'],
-  ['scene', 'Scene', 'lights', 'visible', 'geometry'],
-  ['color', 'Color', 'color', 'film'],
-  ['export', 'Export', 'output'],
+  ['scene', 'Scene', 'camera', 'lights', 'visible', 'geometry'],
+  ['look', 'Look', 'color', 'film', 'motion'],
+  ['output', 'Output', 'output'],
 ]
 const tabOf = (g) => g.tab || TABS.find((t) => t.slice(2).includes(g.id))?.[0] || 'render'
-const OPEN = ['workbench', 'light-paths', 'lights', 'color', 'film', 'output']
+const OPEN = ['workbench', 'light-paths', 'lights', 'color', 'film']
 function basics(scene, gpus) {
   const gpu = gpus.find((g) => g.blurb === 'Recommended') || gpus[0]
-  const group = (tab, label, items) => ({ id: 'basic-' + tab, tab, label, basic: true, sections: [{ items }] })
+  const group = (tab, label, items) => ({ id: 'basic-' + label, tab, label, basic: true, sections: [{ items }] })
   return [
     group('render', 'Quality', [
       {
@@ -66,7 +65,7 @@ function basics(scene, gpus) {
       { id: 'preview', label: 'Early preview', type: 'bool', value: false,
         help: 'Render small 1 and 8 sample drafts before the first frame when possible. Adds render time and uses extra units.' },
     ]),
-    group('export', 'Video', [
+    group('render', 'Video', [
       {
         id: 'height',
         label: 'Resolution',
@@ -119,7 +118,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   let groups = [],
     file,
     only = false,
-    tab = read('tab', 'render'),
+    tab = TABS.find((t) => t[0] === read('tab', 'render'))?.[0] || 'render',
     started = false,
     sequence = 0,
     editing = null, // a waiting job whose settings are open, with the draft to go back to
@@ -135,7 +134,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     }
     $('#toggle').setAttribute('aria-expanded', open)
     document.body.classList.toggle('inspecting', open)
-    if (open && !wide.matches && remember) panel.scrollIntoView({ block: 'start' })
+    if (open && !wide.matches) {
+      $('#library').hidden = true
+      $('#libraryToggle').setAttribute('aria-expanded', false)
+    }
   }
   $('#toggle').onclick = () => display(!panel.open)
   $('#fold').onclick = () => {
@@ -293,7 +295,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     const p = plan()
     $('#next').textContent = editing
       ? 'Editing the waiting job “' + editing.name + '”'
-      : 'Next job · ' + p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
+      : p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
@@ -311,7 +313,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (editing) return
     const values = settings(true)
     save('file:' + file.file_id, values)
-    save('name:' + file.name, values) // dropping the same file again gets a new id
+    // Dropping the same file again gets a new id. Keep only real changes, so edits made in Blender still come through.
+    const mine = { changes: values.changes }
+    for (const r of rows.values()) if (r.basic) mine[r.c.id] = r.value === r.c.value ? null : r.value
+    save('name:' + file.name, mine)
   }
   function control(c, parent, group, section, initial, fold) {
     const row = make('div', parent, 'setting')
@@ -365,6 +370,28 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         }
       }
       input.onchange = () => update(r, c.options[input.selectedIndex].value)
+      if (group.basic && (c.id === 'gpu' || c.id === 'engine')) {
+        row.classList.add('segmented')
+        value.classList.remove('menu')
+        const seg = make('div', value, 'seg')
+        seg.setAttribute('role', 'group')
+        seg.setAttribute('aria-label', label)
+        const picks = c.options.map((o) => {
+          const [title, detail = c.id === 'engine' && o.value === c.value ? 'In file' : ''] = o.label.split(' · ')
+          const b = make('button', seg, '', title)
+          b.type = 'button'
+          b.title = o.help || ''
+          if (detail) make('small', b, '', detail.replace('units/h', 'u/h'))
+          b.onclick = () => update(r, o.value)
+          return b
+        })
+        const write = r.write
+        r.write = () => {
+          write()
+          current.textContent = ''
+          picks.forEach((b, i) => b.setAttribute('aria-pressed', c.options[i].value === r.value))
+        }
+      }
     } else if (c.type === 'color') {
       input.type = 'color'
       r.write = () => (input.value = r.value)
@@ -629,6 +656,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     add,
     edit,
     file: () => file,
+    plan: () => file && plan(),
+    hide: () => display(false, false),
     editing: () => !!editing,
     // True if the sidebar holds the same settings this job used
     matches: (j) =>
