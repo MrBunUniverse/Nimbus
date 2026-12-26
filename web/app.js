@@ -605,11 +605,26 @@ function feature(j) {
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
   put('#ready', ready(j))
   $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
-  $('#meter div').style.width = pct + '%'
+  // a half job renders first and interpolates after, so it gets a bar for each
+  const split = j.kind === 'full' && j.settings.half && !j.warning?.startsWith('Every frame')
+  const made = j.generated || 0
+  const drawn = j.frames_done - made
+  // frames too fast to interpolate are rendered, which moves them from the second bar to the first
+  const toDraw = split ? Math.max(drawn, Math.floor(j.frames_total / 2) + 1) : j.frames_total
+  const parts = [[drawn, toDraw], [made, j.frames_total - toDraw]]
+  if (!split) parts[0][0] = j.frames_done
+  $('#meter').querySelectorAll('span').forEach((bar, i) => {
+    const [done, of] = parts[i]
+    bar.hidden = i === 1 && (!split || of <= 0)
+    bar.style.flexGrow = of
+    bar.firstChild.style.width = (of > 0 ? (100 * done) / of : 0) + '%'
+  })
   const tab =
     j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
   put('title', tab + ' · ' + j.name + ' · Nimbus')
-  put('#count', fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
+  put('#count', split
+    ? 'Rendering ' + fmt(drawn) + ' of ' + fmt(toDraw) + ' · Interpolating ' + fmt(made) + ' of ' + fmt(j.frames_total - toDraw)
+    : fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
   put('#speed', j.sec_per_frame == null ? '' : fmt(j.sec_per_frame) + ' s/frame')
   // while getting ready, the step bar says it all
   $('#detail').hidden = preparing && !j.error && j.note !== 'Stopping'
@@ -620,7 +635,7 @@ function feature(j) {
       [
         fmt(j.units_used) + ' units used',
         j.reused && fmt(j.reused) + ' frames reused',
-        j.generated && fmt(j.generated) + ' frames interpolated',
+        !split && j.generated && fmt(j.generated) + ' frames interpolated',
         j.warning,
         finished(j),
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
