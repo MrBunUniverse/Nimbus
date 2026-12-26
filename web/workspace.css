@@ -51,7 +51,7 @@ p:empty { display: none; }
 header { background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); border-bottom: 1px solid var(--line); }
 .bar { width: 100%; min-height: 52px; padding: 0 12px; gap: 6px; }
 h1 { margin-right: 12px; font-size: 15px; font-weight: 600; letter-spacing: -.018em; }
-h1 svg { width: 28px; height: 28px; padding: 5px; border-radius: 8px; background: var(--accent); color: #fff; }
+h1 img { width: 28px; height: 28px; }
 .bar button, #toggle {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   width: auto; min-height: 32px; padding: 0 10px; border-radius: 8px; background: transparent; color: var(--muted);
@@ -244,7 +244,7 @@ main > * { flex: none; }
   .bar { gap: 2px; }
   .bar button svg:not(#preferences svg) { display: none; }
   .bar button, #toggle { padding: 0 8px; }
-  h1 svg { display: none; }
+  h1 img { display: none; }
   #settings .part, #filters, .rail { padding-inline: 14px; }
 }
 /* touch: iPadOS target size */
