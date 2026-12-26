@@ -803,6 +803,7 @@ function monitor(data, active) {
     const value = total ? 100 * used / total : r[key]
     put(box + ' span', value == null ? '—' : total ? gib(used) + ' / ' + gib(total) + ' GiB' : Math.round(value) + '%')
     $(box + ' meter').value = value ?? 0
+    $(box + ' meter').style.setProperty('--load', (value ?? 0) + '%')
   }
   put('#traffic', [
     r.read_MBps != null && 'Blender disk read ' + fmt(r.read_MBps) + ' MB/s · write ' + fmt(r.write_MBps) + ' MB/s',
