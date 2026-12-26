@@ -210,11 +210,28 @@ main > * { flex: none; }
 #settings footer button:not(.primary) { background: var(--fill); }
 #forecast { margin: 0 0 8px; color: var(--ink); font-weight: 600; }
 #forecast.unknown { color: var(--muted); font-weight: 400; }
-#one { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-#one[hidden] { display: none; }
-#one label { display: flex; align-items: center; gap: 6px; }
-#one input { width: 76px; background: var(--field); border: 1px solid var(--line); }
-#one button { flex: 1; background: var(--fill); }
+
+/* frame preview and timeline */
+#viewport { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(220px, 1fr); gap: 12px; padding: var(--pad); }
+#viewport h2 { font-size: 15px; }
+main:has(#viewport:not([hidden])) > :is(#feature, #empty, #monitor) { display: none; }
+#timeline { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 10px var(--pad) 12px; border-top: 1px solid var(--line); background: var(--panel); }
+#lanes { position: relative; height: 46px; }
+#lanes::before { content: ''; position: absolute; top: 6px; height: 10px; left: calc(7px + (100% - 14px) * var(--in, 0)); width: calc((100% - 14px) * (var(--out, 1) - var(--in, 0))); border-radius: 3px; background: var(--tint); }
+#lanes input { appearance: none; position: absolute; left: 0; width: 100%; height: 22px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; }
+#inHandle, #outHandle { top: 0; pointer-events: none; }
+#playhead { top: 24px; cursor: pointer; }
+#inHandle::-webkit-slider-thumb, #outHandle::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 14px; height: 22px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
+#inHandle::-moz-range-thumb, #outHandle::-moz-range-thumb { pointer-events: auto; width: 14px; height: 22px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
+#playhead::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: var(--track); }
+#playhead::-webkit-slider-thumb { appearance: none; width: 14px; height: 18px; margin-top: -6px; border: 0; border-radius: 4px; background: var(--ink); }
+#playhead::-moz-range-track { height: 6px; border-radius: 99px; background: var(--track); }
+#playhead::-moz-range-thumb { width: 14px; height: 18px; border: 0; border-radius: 4px; background: var(--ink); }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.transport label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.transport input { width: 68px; margin: 0; background: var(--field); border: 1px solid var(--line); }
+.transport button { padding: 0 12px; background: var(--fill); }
+.shoot { display: flex; gap: 8px; margin-left: auto; }
 
 @container (max-width: 510px) {
   .viewerHead { align-items: start; }
@@ -252,7 +269,7 @@ main > * { flex: none; }
   body.inspecting main > :not(#notes, #offline), body:has(#library:not([hidden])) main > :not(#notes, #offline) { display: none; }
   body:not(.inspecting):has(#library[hidden]) #views { background: var(--tint); color: var(--accent); }
   #feature { grid-template-rows: auto clamp(200px, 56vw, 50dvh) auto; align-content: start; flex-grow: 0; }
-  #settings input:not([type=checkbox]), #tools input, #prefs input { font-size: 16px; }
+  #settings input:not([type=checkbox]), #tools input, #prefs input, .transport input { font-size: 16px; }
 }
 @media (max-width: 520px) {
   .bar { gap: 2px; }

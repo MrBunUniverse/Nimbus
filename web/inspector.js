@@ -138,6 +138,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       $('#library').hidden = true
       $('#libraryToggle').setAttribute('aria-expanded', false)
     }
+    $('#timeline').hidden = !file
     if (open && !file && !$('#prefs').open) $('#preferences').click()
   }
   $('#toggle').onclick = () => display(!panel.open)
@@ -298,10 +299,91 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       ? 'Editing the waiting job “' + editing.name + '”'
       : p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
-    $('#one').hidden = !!editing
-    if ($('#frameNo').value === '') $('#frameNo').value = settings().frame_start
+    $('#single').hidden = !!editing
+    timeline()
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
+  }
+  const frameNo = $('#frameNo')
+  const range = () => ['frame_start', 'frame_end'].map((id) => rows.get(id).value)
+  // The timeline shows the sidebar's first and last frame, so there is one place they are kept
+  function timeline() {
+    const [a, z] = range()
+    const min = Math.min(file.scene.frame_start, a, z),
+      max = Math.max(file.scene.frame_end, a, z)
+    const at = Math.max(min, Math.min(max, Math.round(frameNo.value === '' ? a : Number(frameNo.value))))
+    for (const [id, value] of [['inHandle', a], ['outHandle', z], ['playhead', at]]) Object.assign($('#' + id), { min, max, value })
+    for (const [input, value] of [[$('#inFrame'), a], [$('#outFrame'), z], [frameNo, at]])
+      if (input !== document.activeElement) input.value = value
+    for (const [name, value] of [['--in', a], ['--out', z]])
+      $('#lanes').style.setProperty(name, (value - min) / (max - min || 1))
+  }
+  // Moving one end past the other takes the other with it
+  function trim(id, value) {
+    if (Number.isFinite(value)) {
+      const start = id === 'frame_start',
+        r = rows.get(id),
+        other = rows.get(start ? 'frame_end' : 'frame_start')
+      r.value = Math.max(0, Math.round(value))
+      r.write()
+      if (start ? other.value < r.value : other.value > r.value) {
+        other.value = r.value
+        other.write()
+      }
+      keep()
+    }
+    refresh()
+  }
+  const at = () => Number($('#playhead').value)
+  $('#playhead').oninput = () => {
+    frameNo.value = at()
+  }
+  frameNo.onchange = () => {
+    timeline()
+    frameNo.value = at()
+  }
+  $('#inHandle').oninput = (e) => trim('frame_start', e.target.valueAsNumber)
+  $('#outHandle').oninput = (e) => trim('frame_end', e.target.valueAsNumber)
+  $('#inFrame').onchange = (e) => trim('frame_start', e.target.valueAsNumber)
+  $('#outFrame').onchange = (e) => trim('frame_end', e.target.valueAsNumber)
+  $('#setIn').onclick = () => trim('frame_start', at())
+  $('#setOut').onclick = () => trim('frame_end', at())
+
+  let shot = 0 // only the newest preview may show
+  function closePreview() {
+    shot++
+    $('#viewport').hidden = true
+    $('#previewFrame').disabled = false
+  }
+  $('#previewClose').onclick = closePreview
+  $('#previewFrame').onclick = async () => {
+    const token = ++shot,
+      frame = at(),
+      image = $('#previewImage')
+    $('#previewFrame').disabled = true
+    $('#viewport').hidden = image.hidden = false
+    image.hidden = true
+    $('#previewWait').hidden = false
+    $('#viewportTitle').textContent = 'Frame ' + frame + ' · Workbench preview'
+    $('main').scrollTop = 0
+    try {
+      const response = await fetch('/api/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: file.file_id, frame, settings: settings() }),
+      })
+      const data = await response.json()
+      if (token !== shot) return
+      if (!response.ok) throw Error(data.error)
+      image.src = data.image
+      image.hidden = false
+      $('#previewWait').hidden = true
+      $('#previewFrame').disabled = false
+    } catch (e) {
+      if (token !== shot) return
+      closePreview()
+      error(e.message || 'Could not render the preview. Check the local server.')
+    }
   }
   function update(r, value, render = true) {
     r.value = value
@@ -526,6 +608,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       return group
     })
     $('#groups').replaceChildren(fragment)
+    closePreview()
+    frameNo.value = ''
     refresh()
     keep()
     $('#offer').hidden = true
@@ -558,6 +642,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     name = old?.name
     if (old) return load(old.file, old.values, false)
     sequence++
+    closePreview()
     file = null
     rows.clear()
     groups = []
@@ -631,19 +716,24 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     set((r) => r.c.value)
     toast('All settings reset.', () => rows.get('gpu') === [...old.keys()][0] && set((r) => old.get(r)))
   }
-  $('#frameNo').onkeydown = (e) => {
-    if (e.key !== 'Enter') return
-    e.preventDefault() // Enter would otherwise press Test
-    $('#single').click()
-  }
-  form.onsubmit = async (e) => {
+  form.onsubmit = (e) => {
     e.preventDefault()
+    send(e.submitter?.value || 'test')
+  }
+  // Not a submit button: it sits before the form in the page, so Enter in a setting would press it
+  $('#single').onclick = () => send('frame')
+  async function send(kind) {
     if (document.activeElement?.type === 'number') document.activeElement.blur()
-    if (editing && e.submitter?.value === 'full') return leave()
-    if (e.submitter?.value !== 'full') $('#launch').close()
+    if (editing && kind === 'full') return leave()
+    if (kind !== 'full') $('#launch').close()
     const values = settings()
     if (values.frame_end < values.frame_start)
       return error('The last frame must be at least the first frame.')
+    if (kind === 'frame') {
+      // a frame outside in and out can still be rendered by itself
+      values.frame_start = Math.min(values.frame_start, at())
+      values.frame_end = Math.max(values.frame_end, at())
+    }
     if (editing) {
       const job = editing
       if ((await store(job.id, values)) && editing === job) {
@@ -656,8 +746,8 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       {
         file_id: file.file_id,
         name: name || file.name.replace(/\.blend$/i, ''),
-        kind: e.submitter?.value || 'test',
-        frame: $('#frameNo').valueAsNumber,
+        kind,
+        frame: at(),
         settings: values,
       },
       plan(),
@@ -670,6 +760,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     file: () => file,
     plan: () => file && plan(),
     hide: () => display(false, false),
+    closePreview,
     editing: () => !!editing,
     // True if the sidebar holds the same settings this job used
     // `picture` ignores what changes which frames are made, not how each one looks

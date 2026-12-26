@@ -3,6 +3,7 @@ import json, mimetypes, os, re, secrets, shutil, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .jobs import BadRequest, Farm
+from .preview import render_preview
 from .scene import read_scene
 
 WEB = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "web"))
@@ -10,7 +11,7 @@ MAX_UPLOAD = 8 * 1024**3
 CSP = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 
-def make_server(farm: Farm, port=8420, reader=read_scene):
+def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_preview):
     reading = threading.Lock()              # one Blender at a time
 
     class H(BaseHTTPRequestHandler):
@@ -75,6 +76,7 @@ def make_server(farm: Farm, port=8420, reader=read_scene):
                 if size > 100_000: raise BadRequest("That request is too large.")
                 d = json.loads(self.rfile.read(size) or b"{}")
                 if not isinstance(d, dict): raise BadRequest("That request is not valid.")
+                if u.path == "/api/preview": return self.preview(d)
                 if u.path == "/api/jobs": farm.add_job(d)
                 elif u.path == "/api/queue": farm.set_queue(d.get("running"))
                 elif u.path == "/api/gpu/stop": farm.stop_gpu()
@@ -85,6 +87,13 @@ def make_server(farm: Farm, port=8420, reader=read_scene):
             except BadRequest as e: self.send({"error": str(e)}, 400)
             except ValueError: self.send({"error": "That request is not valid."}, 400)
             except (BrokenPipeError, ConnectionResetError): self.close_connection = True
+
+        def preview(self, d):
+            spec = farm.preview_spec(d)
+            try:
+                with reading: image = previewer(farm.blend(d["file_id"]), spec)
+            except ValueError as e: raise BadRequest(str(e))
+            self.send({"image": image})
 
         def upload(self, size, name):
             name = os.path.basename(name.replace("\\", "/"))[:120]
