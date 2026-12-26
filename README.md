@@ -7,7 +7,7 @@ A local web page that queues Blender renders for a Google Colab GPU. Frames are 
 Nimbus is made for macOS and has only been tried on an Apple Silicon Mac.
 
 1. Install [Blender](https://www.blender.org/download/) 5.2 in /Applications.
-2. With [Homebrew](https://brew.sh): `brew install python ffmpeg uv`
+2. With [Homebrew](https://brew.sh): `brew install python ffmpeg uv`. Building the app also needs Apple's command line tools (`xcode-select --install`).
 3. `uv tool install google-colab-cli`, then sign in once with `colab usage`, using your own Google account.
 4. In this folder, run `./make-app.sh` and open `Nimbus.app`, or run `python3 run.py` and open http://127.0.0.1:8420
 
@@ -42,7 +42,7 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 - Only the session named `renderfarm` is ever stopped. Yours are left alone.
 
 - Start: `python3 run.py`, then open http://127.0.0.1:8420
-- Mac app: `./make-app.sh` builds `Nimbus.app`, which starts the server if needed and opens the page
+- Mac app: `./make-app.sh` builds `Nimbus.app`, which starts the server if needed, opens the page and shows render progress in the menu bar. **Show in Dock** in that menu hides or shows the Dock icon. Quitting the app leaves the server and renders running
 - Tests: `python3 -m unittest discover -s tests` (never touches Colab)
 - Settings check on a real file, no rendering: see the top of `tests/blender_controls.py`
 - Settings on the Colab side, no rendering: see the top of `tests/blender_job.py`
