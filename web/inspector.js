@@ -87,6 +87,8 @@ function basics(scene, gpus) {
       { id: 'frame_start', label: 'First frame', type: 'int', value: scene.frame_start },
       { id: 'frame_end', label: 'Last frame', type: 'int', value: scene.frame_end },
       { id: 'video', label: 'Make video', type: 'bool', value: true },
+      { id: 'half', label: 'Render half, interpolate', type: 'bool', value: false,
+        help: 'Full renders only. Blender renders every second frame and a model on the same GPU makes the ones between. Camera-marker cuts stay rendered. Uses fewer units. Fine lines, particles and very fast motion can smear.' },
     ]),
   ]
 }
@@ -934,7 +936,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     matches: (j, picture) =>
       file?.file_id === j.file_id &&
       [...rows.values()].every(
-        ({ basic, c, value }) => !active(c.id) || (picture && ['frame_start', 'frame_end', 'video', 'preview'].includes(c.id)) ||
+        ({ basic, c, value }) => !active(c.id) || (picture && ['frame_start', 'frame_end', 'video', 'preview', 'half'].includes(c.id)) ||
           ((basic ? j.settings : j.settings.changes)?.[c.id === 'eevee_samples' ? 'samples' : c.id] ?? c.value) === value,
       ),
     sync(fallback) {

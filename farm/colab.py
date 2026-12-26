@@ -26,6 +26,8 @@ class Colab:
         self.is_open, self.beaten, self.uploaded = False, 0, set()
 
     def say(self, step): pass           # the farm listens here
+    def mark(self, job, n): pass        # the farm listens here: frame n was made between two rendered ones
+    def warn(self, job, text): pass
 
     # ---------- the command line ----------
     def _run(self, *a, timeout=90, stop=None):
@@ -106,7 +108,7 @@ class Colab:
         self.endpoint = next(iter(self._ours(self._sessions())), None)
         if stop.is_set(): return
         self.say(1); self._exec("import os; os.makedirs('/content/farm', exist_ok=True)")
-        for f in ("remote.py", "blender_job.py", "controls.py"): self._upload(os.path.join(HERE, f), "farm/" + f, stop)
+        for f in ("remote.py", "blender_job.py", "controls.py", "inbetween.py"): self._upload(os.path.join(HERE, f), "farm/" + f, stop)
         self._call("beat(600)")                     # from here on Colab can turn itself off
         if stop.is_set(): return
         try: done = self._call("install()", idle=900, stop=stop)
@@ -140,6 +142,7 @@ class Colab:
         # The CLI retains exec output locally. Bound image data in its history.
         inline_budget = 4 * 1024**2
         seen = time.time(); saved = []; left = set(todo); name = os.path.basename(blend); s = job["settings"]; started = False
+        half = job["kind"] == "full" and s.get("half"); made = set()
         while left:
             if stop.is_set():
                 try: self._call("stop()")
@@ -154,7 +157,8 @@ class Colab:
                     self.uploaded.add(name)
                 if not started:
                     self.say(3)
-                    spec = {"preview": s.get("preview", False) and not job.get("frames_done"), "engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
+                    anchors = self._send_anchors(left, out, job.get("generated", []), stop) if half else False
+                    spec = {"half": bool(half), "total": job["output_total"], "anchors": anchors, "preview": s.get("preview", False) and not job.get("frames_done"), "engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
                     self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
                 inline = inline_budget >= 256 * 1024
                 after = self.performance.get("draft", 0)
@@ -171,13 +175,14 @@ class Colab:
                                     "resources": got.get("metrics", {}), "sampled": time.time(),
                                     "pending": got.get("pending", 0), "receiving": len(got["frames"])}
                 saved = []
+                made.update(got.get("made", []))
                 if got["frames"]:
                     try:
-                        saved = self._fetch(got["frames"], left, out, stop, got.get("archive"))
+                        saved = self._fetch(got["frames"], left, out, stop, got.get("archive"), mark=lambda n: n in made and self.mark(job, n))
                     except (WorkerError, ValueError):
                         if not got.get("archive"): raise
                         inline_budget = 0
-                        saved = self._fetch(got["frames"], left, out, stop)
+                        saved = self._fetch(got["frames"], left, out, stop, mark=lambda n: n in made and self.mark(job, n))
                     finally: self.performance = {**self.performance, "receiving": 0}
                 seen = time.time()
             except WorkerError as e:
@@ -191,10 +196,27 @@ class Colab:
             if not got["frames"]:
                 if got["code"] is not None:
                     if got["code"]: raise WorkerError(f"Blender stopped: {got['error']}")
-                    return
+                    if not half: return
+                    # whatever was not made between two frames is rendered like any other
+                    try: why = self._call("_error()")
+                    except WorkerError: why = ""
+                    self.warn(job, f"{len(left)} in-between frame(s) were rendered instead. {why}")
+                    half = started = False; continue
                 yield None
 
-    def _fetch(self, frames, left, out, stop, archive=None):
+    def _send_anchors(self, left, out, generated, stop):
+        """A resumed job: Colab needs the rendered neighbours it will not render again."""
+        near = {m for n in left for m in (n - 1, n + 1)} - left - set(generated)
+        paths = [p for p in (os.path.join(out, f"{m:05d}.png") for m in sorted(near)) if os.path.isfile(p)]
+        if not paths: return False
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            tar = os.path.join(tmp, "anchors.tar")
+            with tarfile.open(tar, "w") as t:
+                for p in paths: t.add(p, os.path.basename(p))
+            self._upload(tar, "farm/anchors.tar", stop)
+        return True
+
+    def _fetch(self, frames, left, out, stop, archive=None, mark=lambda n: None):
         """Download batch.tar and keep only whole pictures this job asked for."""
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             path = os.path.join(tmp, "batch.tar")
@@ -216,6 +238,7 @@ class Colab:
                         part = os.path.join(tmp, "part")
                         with open(part, "wb") as f: f.write(data)
                         os.utime(part, (info.mtime, info.mtime))
+                        mark(n)             # recorded before the file is there
                         os.replace(part, os.path.join(out, f"{n:05d}.png")); good.append(n)
             except (tarfile.TarError, KeyError, EOFError) as e: raise WorkerError(f"A download from Colab was damaged: {e}")
         if not good: raise WorkerError("A download from Colab had no whole frames.")

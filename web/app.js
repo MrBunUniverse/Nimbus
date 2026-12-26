@@ -302,11 +302,11 @@ function launch(plan, run, test) {
     plan.sec_per_frame ||
     state.jobs.findLast((j) => j.kind === 'test' && j.status === 'done' && j.sec_per_frame && look(j) === look(plan))?.sec_per_frame
   const rate = state.gpus.find((g) => g.id === s.gpu)?.rate
-  const seconds = tested && tested * frames
+  const seconds = tested && tested * (s.half ? Math.floor(frames / 2) + 1 : frames)
   const units = seconds && rate && (seconds * rate) / 3600
   const left = state.account.units == null || !units ? null : state.account.units - units
   put('#lt', s.video === false ? 'Render all frames?' : 'Render the full video?')
-  put('#lspec', [test ? 'Current settings' : 'Saved test settings', fmt(frames) + ' frames', engineName(s.engine), s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
+  put('#lspec', [test ? 'Current settings' : 'Saved test settings', fmt(frames) + ' frames' + (s.half ? ' (half interpolated)' : ''), engineName(s.engine), s.gpu, plan.width + ' × ' + plan.height, plan.samples && plan.samples + ' samples'].filter(Boolean).join(' · '))
   put('#lcost', tested ? 'About ' + time(seconds) + (units ? ' and ' + fmt(Math.round(units * 10) / 10) + ' units.' : '.') + (left > 0 ? ' You would have about ' + fmt(Math.round(left)) + ' left.' : '') : '')
   put(
     '#lwarn',
@@ -620,6 +620,8 @@ function feature(j) {
       [
         fmt(j.units_used) + ' units used',
         j.reused && fmt(j.reused) + ' frames reused',
+        j.generated && fmt(j.generated) + ' frames interpolated',
+        j.warning,
         finished(j),
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
       ]

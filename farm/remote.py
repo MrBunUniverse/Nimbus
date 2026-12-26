@@ -1,8 +1,10 @@
 """Runs on the Colab machine, inside its Python kernel. Starts Blender, hands over finished frames, and turns the machine off if the Mac goes quiet."""
-import base64, io, json, os, shutil, subprocess, tarfile, threading, time
+import base64, io, json, os, shutil, signal, subprocess, sys, tarfile, threading, time
 
 ROOT = "/content/farm"
 OUT = os.path.join(ROOT, "out")
+# after Blender, make the frames it skipped. A failure there is not the job's: the Mac has them rendered instead
+THEN_BETWEEN = 'python=$0; script=$1; shift; "$@" || exit; "$python" "$script" || true'
 BLENDER = "/content/blender/blender"
 INSTALL = """set -e
 cd /content
@@ -69,7 +71,10 @@ def install():
 
 
 def stop():
-    if process and process.poll() is None: process.kill(); process.wait()
+    if process and process.poll() is None:
+        try: os.killpg(process.pid, signal.SIGKILL)     # Blender may be a child of the shell that runs both steps
+        except ProcessLookupError: pass
+        process.wait()
     return {}
 
 
@@ -81,7 +86,12 @@ def start(spec):
         import psutil
         psutil.cpu_percent()  # baseline for the first reading
     except (ImportError, OSError, RuntimeError, AttributeError): pass
-    stop(); subprocess.run(["rm", "-rf", OUT]); os.makedirs(OUT)
+    stop(); keep = os.path.join(ROOT, "keep")
+    subprocess.run(["rm", "-rf", OUT, keep]); os.makedirs(OUT)
+    if spec.get("half"):
+        os.makedirs(keep)
+        if spec.get("anchors"):                             # rendered frames the Mac already has
+            with tarfile.open(os.path.join(ROOT, "anchors.tar")) as t: t.extractall(keep, filter="data")
     with open(os.path.join(ROOT, "job.json"), "w") as f: json.dump(spec, f)
     # scripts inside the .blend stay off, like on the Mac
     cmd = [BLENDER, "-b", "--factory-startup", "--disable-autoexec"]
@@ -91,8 +101,9 @@ def start(spec):
         cmd = ["bash", "-c", CYCLES_GL, EEVEE, *cmd]
     cmd.extend([os.path.join(ROOT, spec["blend"]), "--python-exit-code", "1",
                 "-P", os.path.join(ROOT, "blender_job.py"), "--", os.path.join(ROOT, "job.json"), OUT])
+    if spec.get("half"): cmd = ["bash", "-c", THEN_BETWEEN, sys.executable, os.path.join(ROOT, "inbetween.py"), *cmd]
     with open(os.path.join(ROOT, "log.txt"), "w") as log:
-        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     io_sample = (time.monotonic(), 0, 0)
     return {}
 
@@ -197,6 +208,9 @@ def collect(saved, wait=4, most=30_000_000, after=0, inline=True):
         time.sleep(.3)
     sample = metrics()
     live = status(after)
+    try:                                        # read after listing: a frame is listed before it appears
+        with open(os.path.join(OUT, "tmp", "made.json")) as f: live["made"] = json.load(f)
+    except (OSError, ValueError): pass
     if not frames:
         return {**live, "frames": [], "code": code, "error": _error() if code else "", "metrics": sample, "pending": 0}
     packed, size = [], 0

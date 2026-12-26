@@ -5,18 +5,37 @@ import farm.jobs as jobs
 import subprocess
 from farm import remote
 from farm.colab import Colab
-from farm.worker import NoGpu, WorkerError
+from farm.worker import NoGpu, WorkerError, fake_png
 from farm.jobs import Farm
 
 BLENDER = """#!{python}
 import json, os, sys, time
 sys.path.insert(0, {root!r})
 from farm.worker import fake_png
+from farm.blender_job import anchor
 job, out = sys.argv[-2:]; spec = json.load(open(job))
-for n in spec["frames"]:
+frames = spec["frames"]
+if spec["half"]:
+    real = [n for n in frames if anchor(n, spec["total"], lambda m: None)]
+    keep = os.path.join(os.path.dirname(out), "keep")
+    os.makedirs(os.path.join(out, "tmp"), exist_ok=True)
+    json.dump([n for n in frames if n not in real], open(os.path.join(out, "tmp", "pairs.json"), "w"))
+    frames = real
+for n in frames:
     time.sleep(.05)
     if spec["samples"] == 666: print("Error: System is out of GPU memory"); sys.exit(1)
-    p = os.path.join(out, "tmp"); open(p, "wb").write(fake_png(n, 9, 64, 36)); os.replace(p, os.path.join(out, f"{{n:05d}}.png"))
+    p = os.path.join(out, "frame.part"); open(p, "wb").write(fake_png(n, 9, 64, 36)); os.replace(p, os.path.join(out, f"{{n:05d}}.png"))
+    if spec["half"]: os.link(os.path.join(out, f"{{n:05d}}.png"), os.path.join(keep, f"{{n:05d}}.png"))
+"""
+# stands in for inbetween.py (the real one needs torch): a frame is made only when both neighbours are in keep/
+BETWEEN = """import json, os, shutil, time
+root = os.path.dirname(os.path.abspath(__file__)); out, keep = os.path.join(root, "out"), os.path.join(root, "keep")
+made = []
+for n in json.load(open(os.path.join(out, "tmp", "pairs.json"))):
+    a, b = (os.path.join(keep, f"{m:05d}.png") for m in (n - 1, n + 1))
+    if n == REFUSE or not (os.path.exists(a) and os.path.exists(b)): continue
+    made.append(n); json.dump(made, open(os.path.join(out, "tmp", "made.json"), "w"))
+    shutil.copyfile(a, os.path.join(out, f"{n:05d}.png"))
 """
 
 
@@ -24,7 +43,7 @@ class FakeColab(Colab):
     """Replaces only the command line."""
     def __init__(self, vm):
         super().__init__("colab", pause=.05); self.vm, self.sessions, self.calls = vm, {"other-gpu": "?"}, []
-        self.full = self.offline = self.drop = 0; self.stuck = False; self.hook = lambda: None; self.units = 100.0; self.made = 0
+        self.full = self.offline = self.drop = self.refuse = 0; self.stuck = False; self.hook = lambda: None; self.units = 100.0; self.made = 0
         remote._unassign = lambda: self.sessions.pop(f"vm-{self.made}", None)
 
     def _run(self, cmd, *a, timeout=90, stop=None):
@@ -42,7 +61,9 @@ class FakeColab(Colab):
             return 0, ""
         if mine not in self.sessions: return 1, "appears to be lost (404/401)"
         if cmd == "upload":
-            with open(a[2], "rb") as f, open(os.path.join(self.vm, os.path.basename(a[3])), "wb") as g: g.write(f.read())
+            name = os.path.basename(a[3])
+            with open(a[2], "rb") as f, open(os.path.join(self.vm, name), "wb") as g:
+                g.write(BETWEEN.replace("REFUSE", str(self.refuse)).encode() if name == "inbetween.py" else f.read())
             return 0, ""
         if cmd == "download":
             with open(os.path.join(self.vm, "batch.tar"), "rb") as f, open(a[3], "wb") as g: g.write(f.read())
@@ -82,6 +103,25 @@ class ColabJobs(unittest.TestCase):
         self.assertEqual(j["frames_done"], 20); self.assertEqual(self.f.missing(j), []); self.assertEqual(self.w.made, 1)
         self.assertAlmostEqual(j["sec_per_frame"], .055, delta=.03)       # the fake Blender needs .05 s, however frames arrive
         self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
+
+    def test_half_job(self):
+        j = self.go(half=True); self.until(lambda: j["status"] == "done"); self.off()
+        self.assertEqual(sorted(j["generated"]), list(range(2, 20, 2))); self.assertNotIn("warning", j)
+        self.assertEqual(sorted(os.listdir(self.f.out(j))), [f"{n:05d}.png" for n in range(1, 21)])
+
+    def test_half_job_renders_what_could_not_be_made(self):
+        self.w.refuse = 8
+        j = self.go(half=True); self.until(lambda: j["status"] == "done"); self.off()
+        self.assertEqual(sorted(j["generated"]), [2, 4, 6, 10, 12, 14, 16, 18]); self.assertEqual(self.f.missing(j), [])
+        self.assertIn("1 in-between frame(s) were rendered instead", j["warning"])
+
+    def test_resumed_half_job_sends_back_the_rendered_neighbours(self):
+        self.f.add_job({"file_id": "f1", "kind": "full", "settings": {"gpu": "L4", "video": False, "half": True}}); j = self.f.jobs[-1]
+        os.makedirs(self.f.out(j))
+        for n in [*range(1, 20, 2), 20]:                    # every rendered frame arrived, then the session was lost
+            with open(self.f.frame(j, n), "wb") as g: g.write(fake_png(n, 20, 64, 36))
+        self.f.start(); self.until(lambda: j["status"] == "done"); self.off()
+        self.assertEqual(sorted(j["generated"]), list(range(2, 20, 2))); self.assertNotIn("warning", j)
 
     def test_gpu_load_is_averaged_over_the_frame(self):
         remote.gpu_samples[:] = [(90, 2000, 15000), (100, 3000, 15000), (0, 1000, 15000)]

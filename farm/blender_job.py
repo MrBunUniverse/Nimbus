@@ -1,5 +1,5 @@
 """Runs inside Blender on the Colab machine: applies a job's settings and renders its frames. Never run it on the Mac."""
-import json, os, re, subprocess, sys, time
+import bisect, json, os, re, subprocess, sys, time
 
 WEIGHTS = "/usr/share/nvidia/nvoptix.bin"
 # Colab has the OptiX libraries but not the denoiser's weights. They ship in the driver's graphics package.
@@ -47,6 +47,24 @@ def use_gpu(bpy, s, changes):
     if "cycles/denoising_use_gpu" not in changes: s.cycles.denoising_use_gpu = True
 
 
+def anchor(n, total, shot):
+    """Is output frame n rendered? Else it is made from n - 1 and n + 1, which this keeps in the same shot and rendered."""
+    return n % 2 == 1 or n == total or not shot(n - 1) == shot(n) == shot(n + 1)
+
+
+def shots(s, at):
+    """Output number -> the camera that the timeline markers choose there, so a cut is never blended."""
+    marks = sorted((m.frame, m.camera.name) for m in s.timeline_markers if m.camera)
+    frames = [f for f, _ in marks]
+    return lambda n: marks[max(0, bisect.bisect_right(frames, at(n)) - 1)][1] if marks else None
+
+
+def blendable(s):
+    """The in-between model takes plain 8-bit colour. Stamped text changes every frame."""
+    r = s.render; image = r.image_settings
+    return image.color_mode == "RGB" and image.color_depth == "8" and not r.use_stamp and not r.film_transparent
+
+
 def render_frames(bpy, s, spec, at, out):
     tmp = os.path.join(out, "tmp")
     os.makedirs(tmp)
@@ -66,15 +84,25 @@ def render_frames(bpy, s, spec, at, out):
             last = time.monotonic()
             report(*map(int, match.groups()))
 
+    real, keep = set(spec["frames"]), None
+    if spec.get("half") and blendable(s):
+        shot, total = shots(s, at), spec["total"]
+        real = {n for n in real if anchor(n, total, shot)}
+        keep = os.path.join(os.path.dirname(out), "keep")
+        os.makedirs(keep, exist_ok=True)
+        with open(os.path.join(tmp, "pairs.json"), "w") as f: json.dump([n for n in spec["frames"] if n not in real], f)
+    first = next((n for n in spec["frames"] if n in real), None)
+
     bpy.app.handlers.render_stats.append(stats)
     try:
         for n in spec["frames"]:
-            x = at(n); s.frame_set(int(x), subframe=x - int(x))
+            x = at(n); s.frame_set(int(x), subframe=x - int(x))     # also for a skipped frame: simulations need every step
+            if n not in real: continue
             r = s.render
             r.filepath = part
             target, key = (s.cycles, "samples") if r.engine == "CYCLES" else (s.eevee, "taa_render_samples")
             samples, pct = getattr(target, key), r.resolution_percentage
-            if n == spec["frames"][0] and spec.get("preview") and r.engine != "BLENDER_WORKBENCH":    # it has no samples to draft
+            if n == first and spec.get("preview") and r.engine != "BLENDER_WORKBENCH":    # it has no samples to draft
                 # Never publish a draft as a numbered output or change final quality.
                 try:
                     r.resolution_percentage = min(pct, max(1, 64000 // max(r.resolution_x, r.resolution_y)))
@@ -90,7 +118,9 @@ def render_frames(bpy, s, spec, at, out):
             draft = 0
             report()
             bpy.ops.render.render(write_still=True)
-            os.replace(part, os.path.join(out, f"{n:05d}.png"))
+            done = os.path.join(out, f"{n:05d}.png")
+            os.replace(part, done)
+            if keep: os.link(done, os.path.join(keep, f"{n:05d}.png"))     # stays after the Mac has collected it
     finally:
         bpy.app.handlers.render_stats.remove(stats)
 
