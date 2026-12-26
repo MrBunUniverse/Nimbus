@@ -115,6 +115,7 @@ class Farm:
         self.files, self.jobs = s.get("files", {}), s.get("jobs", [])
         self.prefs = {"reserve_units": 5, "idle_minutes": 5, **s.get("prefs", {})}
         self.running = s.get("queue_running", True)
+        self.usual = s.get("usual") or [40, 90, 30, 20]     # seconds per step of getting ready: guesses until one has run
         for j in self.jobs:
             j["settings"].setdefault("engine", "CYCLES")
             j["settings"].setdefault("preview", False)
@@ -132,7 +133,7 @@ class Farm:
     def save(self):
         part = self.path + ".part"
         with open(part, "w") as f:
-            json.dump({"files": self.files, "jobs": self.jobs, "prefs": self.prefs, "queue_running": self.running}, f, indent=1)
+            json.dump({"files": self.files, "jobs": self.jobs, "prefs": self.prefs, "queue_running": self.running, "usual": self.usual}, f, indent=1)
         os.replace(part, self.path)
 
     def out(self, j): return os.path.join(self.data, "output", j["folder"])
@@ -162,7 +163,7 @@ class Farm:
                 v["units_used"] = round(j["units_used"], 2)
                 jobs.append(v)
             perf = getattr(self.worker, "performance", {}) if self.gpu["state"] == "busy" else {}
-            return {"performance": perf, "mode": self.worker.mode, "account": self.account, "gpu": dict(self.gpu), "prefs": self.prefs, "gpus": GPUS,
+            return {"performance": perf, "mode": self.worker.mode, "account": self.account, "gpu": dict(self.gpu), "prefs": self.prefs, "gpus": GPUS, "usual": list(self.usual),
                     "disk_free_gb": round(self.disk_gb(), 1), "queue_running": self.running, "jobs": json.loads(json.dumps(jobs))}
 
     # ---------- actions ----------
@@ -326,7 +327,13 @@ class Farm:
         """The worker reached a step of getting ready: 0 GPU, 1 Blender, 2 upload, 3 scene."""
         with self.cv:
             for j in self.jobs:
-                if j["status"] == "preparing": j["step"] = step
+                if j["status"] == "preparing": j["step"] = step; j["marks"][str(step)] = time.time()
+
+    def _learn(self, marks):
+        """The first frame arrived, so every step that ran has its time. A skipped step keeps its old one."""
+        at = sorted((int(k), t) for k, t in marks.items())
+        for (i, a), (_, b) in zip(at, at[1:] + [(None, time.time())]):
+            if b - a >= 1: self.usual[i] = round(b - a)
 
     def _later(self, j, seconds, note, wait=False):
         """Keep the job first in line and try again by itself."""
@@ -356,7 +363,7 @@ class Farm:
                     self.stop.clear(); self.why = None
                     why, note = self._blocked() if self.missing(j) else (None, "")   # only the video left: no GPU needed
                     if why: self.running = False; j["note"] = note; self.save(); j = None
-                    else: j.update(status="preparing", note="Starting", wait=False, step=0, error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
+                    else: j.update(status="preparing", note="Starting", wait=False, step=0, marks={"0": time.time()}, error=None, started=j["started"] or time.time(), resumed=time.time()); self.save()
             if j:
                 before = j["frames_done"]
                 try: self._run(j)
@@ -422,6 +429,7 @@ class Farm:
                 if not first: times = (times + [max(0, made - t)])[-30:]   # the first frame also loads the scene
                 first = False; t = made
                 with self.cv:
+                    if j["status"] == "preparing": self._learn(j["marks"])
                     if times: j["sec_per_frame"] = round(sum(times) / len(times), 2)
                     j["units_used"] += (RATE[want] or 0) * (now - tick) / 3600; tick = now
                     j.update(status="rendering", frames_done=j["frames_done"] + 1, last=n, note=f"Rendering frame {n}")
