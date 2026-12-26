@@ -2,7 +2,11 @@
 # Builds Nimbus.app here: double-click to start the server (if it is not running) and open the web UI.
 # The app remembers this folder, so it still works if copied to /Applications. Rebuild if the folder moves.
 set -e
-cd "$(dirname "$0")"; here=$(pwd); py=$(command -v python3); app=Nimbus.app
+cd "$(dirname "$0")"; here=$(pwd); py=$(command -v python3 || true); app=Nimbus.app
+if ! "$py" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
+	echo "Nimbus needs Python 3.12 or newer, found: $("$py" --version 2>&1 || echo none). Try: brew install python" >&2
+	exit 1
+fi
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 cat > "$tmp/main.applescript" <<AS
