@@ -196,7 +196,9 @@ main > * { flex: none; }
 .tab { border-radius: 7px; background: none; }
 .tab[aria-selected=true] { background: var(--tab); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px #0000002e; }
 #search { background: var(--field); border: 1px solid var(--line); }
-.base, .groupTitle { font-size: 13px; }
+/* section headings are solid bands, so they stand apart from the settings under them */
+#settings .base, #settings .groupTitle { min-height: 40px; margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); background: light-dark(#e3e3e9, #323237); }
+#settings .group + .group { border-top-color: var(--panel); }
 #settings .setting { min-height: 36px; }
 #settings .value input:not([role=switch], [type=range]), #settings .value select { background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
 #settings .value input[type=number] { width: 92px; }
