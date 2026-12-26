@@ -378,6 +378,7 @@ function spec(j) {
   const s = j.settings
   return [
     j.kind === 'test' && j.frames_total + '-frame test',
+    j.kind === 'frame' && 'Frame ' + j.frame,
     engineName(s.engine),
     s.gpu,
     j.width && j.height ? j.width + ' × ' + j.height : s.height && s.height + 'p',
@@ -588,7 +589,7 @@ function rows(parent, list) {
       pick.title = j.name
       pick.querySelector('strong').textContent = j.name
       const lines = pick.querySelectorAll('small')
-      lines[0].textContent = [j.kind === 'test' ? 'Test' : 'Full', engineName(j.settings.engine), j.settings.gpu].join(' · ')
+      lines[0].textContent = [{ test: 'Test', frame: 'Frame ' + j.frame }[j.kind] || 'Full', engineName(j.settings.engine), j.settings.gpu].join(' · ')
       lines[1].textContent = j.status === 'done' ? finished(j).split('\u00a0·')[0] : labels[j.status]
       if (j.status === 'queued') {
         const controls = document.createElement('div')

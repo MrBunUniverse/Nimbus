@@ -93,6 +93,8 @@ def test_frames(total):
 class Farm:
     def __init__(self, data, worker, ffmpeg="ffmpeg"):
         self.data, self.worker, self.ffmpeg = os.path.abspath(data), worker, ffmpeg
+        # started from an app, PATH has no Homebrew
+        self.ffmpeg = shutil.which(ffmpeg) or shutil.which(ffmpeg, path="/opt/homebrew/bin:/usr/local/bin") or ffmpeg
         for d in ("files", "output"): os.makedirs(os.path.join(self.data, d), exist_ok=True)
         self.path = os.path.join(self.data, "state.json")
         self.cv = threading.Condition(threading.RLock())
@@ -187,12 +189,12 @@ class Farm:
         with self.cv:
             f = self.files.get(d.get("file_id")) if isinstance(d.get("file_id"), str) else None
             if not f: raise BadRequest("Add the Blender file again.")
-            if d.get("kind") not in ("test", "full"): raise BadRequest("Choose a test or the full render.")
+            if d.get("kind") not in ("test", "full", "frame"): raise BadRequest("Choose a test, a single frame or the full render.")
             if not f["scene"]["camera"]: raise BadRequest("This scene has no active camera.")
             name = self._name(d.get("name") or f["name"].removesuffix(".blend")); jid = secrets.token_hex(4)
             self.jobs.append({
                 "id": jid, "name": name, "file": f["name"], "file_id": f["file_id"], "kind": d["kind"], "status": "queued", "note": "", "wait": False, "step": 0,
-                **self._plan(f, d["kind"], d.get("settings")), "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "seconds": 0,
+                **self._plan(f, d["kind"], d.get("settings"), d.get("frame")), "frames_done": 0, "sec_per_frame": None, "units_used": 0.0, "seconds": 0,
                 "video": None, "estimate": None, "created": time.time(), "started": None, "finished": None, "error": None, "last": None,
                 "folder": self._folder(name, d["kind"])})
             self._changed()
@@ -200,14 +202,18 @@ class Farm:
     def _name(self, v): return str(v).strip()[:80] or "Untitled"
     def _folder(self, name, kind): return f"{re.sub(r'[^A-Za-z0-9]+', '-', name).strip('-')[:40] or 'render'}-{kind}-{secrets.token_hex(4)}"
 
-    def _plan(self, f, kind, settings):
+    def _plan(self, f, kind, settings, frame=None):
         """Everything about a job that follows from its settings."""
         scene, controls = f["scene"], self.file(f["file_id"])["controls"]
         s = clean_settings(settings, scene, controls); total = output_total(s, scene)
         if total > 99_999: raise BadRequest("That is more than 99,999 frames. Choose a shorter range or lower FPS.")
-        nums = test_frames(total) if kind == "test" else None; h = s["height"] or scene["height"]
+        nums = test_frames(total) if kind == "test" else None
+        if kind == "frame":     # asked for as Blender numbers it; files are numbered from 1 and follow the FPS
+            frame = _int(frame, s["frame_start"], s["frame_end"], "Frame")
+            nums = [min(total, round((frame - s["frame_start"]) * (s["fps"] or scene["fps"]) / scene["fps"]) + 1)]
+        h = s["height"] or scene["height"]
         return {"settings": s, "diff": differences(s, scene, controls), "width": round(h * scene["width"] / scene["height"] / 2) * 2 if s["height"] else scene["width"], "height": h,
-                "frames_total": len(nums) if nums else total, "frame_numbers": nums, "output_total": total, "base_fps": scene["fps"]}
+                "frames_total": len(nums) if nums else total, "frame_numbers": nums, "frame": frame if kind == "frame" else None, "output_total": total, "base_fps": scene["fps"]}
 
     def act(self, jid, action, d):
         with self.cv:
@@ -241,7 +247,7 @@ class Farm:
                 if st != "queued": raise BadRequest("This job has already started, so it cannot be changed.")
                 f = self.files.get(j["file_id"])
                 if not f: raise BadRequest("Add the Blender file again.")
-                new = self._plan(f, j["kind"], d.get("settings")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview")}
+                new = self._plan(f, j["kind"], d.get("settings"), j.get("frame")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview")}
                 if look(new["settings"]) != look(j["settings"]):      # never mix frames with different settings in one folder
                     j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"]))
                 if look(new["settings"]) != look(j["settings"]) or new["settings"]["gpu"] != j["settings"]["gpu"]: j.update(sec_per_frame=None)
@@ -417,7 +423,7 @@ class Farm:
         if j["kind"] == "test":
             spf = j["sec_per_frame"]; rate = RATE[want]
             if spf: j["estimate"] = {"seconds": round(spf * j["output_total"]), "units": round(spf * j["output_total"] * rate / 3600, 1) if rate else None}
-        elif j["settings"]["video"]:
+        elif j["kind"] == "full" and j["settings"]["video"]:
             self._video(j)
             if not j["video"] and self._stopped(j): return
         self._end(j, "done")

@@ -35,6 +35,12 @@ class Queue(Base):
         self.assertGreater(os.path.getsize(os.path.join(self.f.out(j), "video.mp4")), 1000)
         self.assertEqual((j["width"], j["height"]), (1920, 1080))
 
+    def test_single_frame_job(self):
+        self.f.add_job({"file_id": "f1", "name": "A", "kind": "frame", "frame": SET.get("frame_start", 1) + 2, "settings": SET}); j = self.f.jobs[-1]
+        self.assertEqual((j["frames_total"], j["frame_numbers"]), (1, [3]))
+        self.until(lambda: j["status"] == "done"); self.assertIsNone(j["video"])
+        with self.assertRaises(BadRequest): self.f.add_job({"file_id": "f1", "name": "A", "kind": "frame", "frame": 10**6, "settings": SET})
+
     def test_test_job_then_full(self):
         j = self.add("test", engine="EEVEE"); self.done(j)
         self.assertEqual(j["frame_numbers"], [1, 4, 7, 9, 12]); self.assertIsNotNone(j["estimate"]); self.assertIsNone(j["video"])
