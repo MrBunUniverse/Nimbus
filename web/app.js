@@ -533,7 +533,7 @@ function steps(j) {
     }
   const now = Date.now() / 1000,
     marks = j.marks || {},
-    usual = state.usual
+    usual = state.usual || [40, 90, 30, 20] // a server started before an update does not send it, while the page is already new
   STEPS.forEach((text, i) => {
     const li = list.children[i],
       part = bar.children[i]
