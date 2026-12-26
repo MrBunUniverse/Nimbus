@@ -571,7 +571,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     r.input = input
     input.id = 'setting-' + rows.size
     input.setAttribute('aria-label', label)
-    if (!fold) name.htmlFor = input.id
     if (c.type === 'bool') {
       input.type = 'checkbox'
       input.setAttribute('role', 'switch')
