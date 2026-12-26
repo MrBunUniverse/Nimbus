@@ -2,6 +2,24 @@
 
 A local web page that queues Blender renders for a Google Colab GPU. Frames are saved on this Mac.
 
+## Setup
+
+Nimbus is made for macOS and has only been tried on an Apple Silicon Mac.
+
+1. Install [Blender](https://www.blender.org/download/) 5.2 in /Applications.
+2. With [Homebrew](https://brew.sh): `brew install python ffmpeg uv`
+3. `uv tool install google-colab-cli`, then sign in once with `colab usage`, using your own Google account.
+4. In this folder, run `./make-app.sh` and open `Nimbus.app`, or run `python3 run.py` and open http://127.0.0.1:8420
+
+**Before you render**
+
+- Renders use your own Colab compute units, which cost money. Buy units first: [Colab restricts some uses, including web interfaces, on free runtimes](https://research.google.com/colaboratory/faq.html).
+- Open only .blend files you trust. Scripts inside them stay off, but Blender can still read files and use the network.
+- The page has no password, so anyone using this computer can reach it.
+- Nimbus is not affiliated with or endorsed by Google or the Blender Foundation.
+
+## Using Nimbus
+
 Drop a packed .blend into Nimbus. Under Render → Quality, choose Cycles, EEVEE or Workbench and test five frames. Switch engines and test again to compare the same scene. Each job keeps its engine. New uploads start with the saved engine when supported. Older uploads default to Cycles.
 
 Cycles denoises on the GPU unless you turn that off. EEVEE and Workbench use headless OpenGL. On first use per session, Nimbus extracts the matching NVIDIA graphics package under /content/farm/gl on Colab. The first frame can take over a minute. If compatible libraries are unavailable, try Cycles.
@@ -27,6 +45,9 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 - Mac app: `./make-app.sh` builds `Nimbus.app`, which starts the server if needed and opens the page
 - Tests: `python3 -m unittest discover -s tests` (never touches Colab)
 - Settings check on a real file, no rendering: see the top of `tests/blender_controls.py`
-- Needs: `uv tool install google-colab-cli`, signed in once with `colab usage`, Python 3.12+, Blender in /Applications (reads scene settings and renders Workbench previews), `ffmpeg` for the MP4
 - Settings on the Colab side, no rendering: see the top of `tests/blender_job.py`
 - Jobs and frames are in `data/`. API: `docs/API.md`
+
+## License
+
+[MIT](LICENSE). The bundled font has its own license, in `web/fonts/OFL.txt`.
