@@ -163,6 +163,7 @@ main > * { flex: none; }
 /* real buttons, not text links; cancel is red and sits apart */
 #actions button:not(.primary, .more) { margin: 0; padding: 0 14px; min-height: 36px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); font-weight: 600; }
 #actions button.danger:not(.primary) { margin-left: auto; border-color: var(--red); background: transparent; color: var(--red); }
+#actions button.danger:not(.primary):hover { background: #d70015; border-color: #d70015; color: #fff; }    /* this red keeps white text readable */
 /* one filled button at a time: the one that matches the settings on screen */
 .inspecting:not(.settled):has(#inspector:not(.nofile)) #actions .primary, .settled #settings footer .primary { background: var(--fill); color: var(--ink); }
 #monitor { margin: 0 var(--pad) var(--pad); padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }

@@ -745,4 +745,5 @@ footer button {
   accent-color: var(--blue);
 }
 #sensors meter::-webkit-meter-bar { background: var(--line); border: 0; }
-#sensors meter::-webkit-meter-optimum-value { background: var(--blue); }
+/* blue when idle, redder as it fills */
+#sensors meter::-webkit-meter-optimum-value { background: color-mix(in oklab, var(--red) var(--load, 0%), var(--blue)); }
