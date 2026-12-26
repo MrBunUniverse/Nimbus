@@ -605,14 +605,8 @@ function feature(j) {
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
   put('#ready', ready(j))
   $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
-  // one block per frame; a block stands for several once they would be thinner than 5px
-  const meter = $('#meter'),
-    each = Math.max(1, Math.ceil(j.frames_total / Math.floor((meter.clientWidth || 500) / 5))),
-    blocks = Math.max(1, Math.ceil(j.frames_total / each)),
-    filled = j.frames_done >= j.frames_total ? blocks : Math.floor(j.frames_done / each)
-  meter.style.setProperty('--blocks', blocks)
-  meter.title = each > 1 ? 'Each block is ' + each + ' frames' : 'Each block is one frame'
-  $('#meter div').style.width = (100 * filled) / blocks + '%'
+  $('#meter').style.setProperty('--blocks', j.frames_total || 1) // one block per frame, thinner the more there are
+  $('#meter div').style.width = pct + '%'
   const tab =
     j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
   put('title', tab + ' · ' + j.name + ' · Nimbus')
