@@ -56,7 +56,8 @@ def _inside_blender():
     s.display.render_aa = "FXAA"    # the cheapest smoothing: a build is for movement, not looks
     part = os.path.join(out, "part.jpg")
     for n in range(spec["frame"], spec["last"] + 1):
-        s.frame_set(n)
+        s.frame_set(n)      # also for a frame already made: simulations need every step
+        if os.path.exists(os.path.join(out, f"{n}.jpg")): continue
         r.filepath = part
         bpy.ops.render.render(write_still=True)
         os.replace(part, os.path.join(out, f"{n}.jpg"))     # never serve a half-written frame

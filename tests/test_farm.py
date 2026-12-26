@@ -167,6 +167,18 @@ class Steps(Base):
         self.f.save(); self.assertEqual(json.load(open(self.f.path))["usual"], [30, 60, 30, 10])
 
 
+class Reuse(Base):
+    def test_a_new_range_only_renders_the_new_frames(self):
+        def add(a, z, **k):
+            self.f.add_job({"file_id": "f1", "kind": "full", "settings": {**SET, "video": False, "fps": None, "frame_start": a, "frame_end": z, **k}})
+            j = self.f.jobs[-1]; os.makedirs(self.f.out(j)); return j
+        old = add(3, 6)
+        for n in self.f.wanted(old): open(self.f.frame(old, n), "w").write(f"scene {n + 2}")
+        new = add(5, 9); self.f._reuse(new)
+        self.assertEqual((self.f.missing(new), new["reused"], open(self.f.frame(new, 1)).read()), ([3, 4, 5], 2, "scene 5"))
+        other = add(3, 6, samples=8); self.f._reuse(other); self.assertEqual(len(self.f.missing(other)), 4)
+
+
 class Http(Base):
     def setUp(self):
         super().setUp()
@@ -213,6 +225,9 @@ class Http(Base):
         self.assertEqual((self.built["engine"], self.built["height"], self.built["last"]), ("WORKBENCH", 360, s["last"]))
         r, b = self.call("GET", f"/api/build/{s['id']}/{s['first']}.jpg"); self.assertEqual((b, r.getheader("Cache-Control")), (b"jpg", "max-age=86400"))
         s = json.loads(self.call("POST", "/api/build/cancel", {})[1]); self.assertEqual((s["running"], s["error"], s["done"]), (False, None, 2))
+        self.built = None; same = {**SET, "frame_end": 2}                  # both frames are there: no Blender
+        r = json.loads(self.call("POST", "/api/build", {"file_id": "f1", "settings": same})[1])
+        self.assertEqual((r["id"], r["done"], r["running"], self.built), (s["id"], 2, False, None))
         self.assertEqual(self.call("POST", "/api/build", {"file_id": "zz", "settings": SET})[0].status, 400)
         s = json.loads(self.call("POST", "/api/build", {"file_id": "f1", "settings": {**SET, "frame_start": 3, "frame_end": 8}})[1])
         self.assertEqual((s["first"], s["last"]), (3, 8))

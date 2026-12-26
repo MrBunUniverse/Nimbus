@@ -619,6 +619,7 @@ function feature(j) {
       ((waiting || j.note === 'Stopping' || j.status === 'finishing') && j.note) ||
       [
         fmt(j.units_used) + ' units used',
+        j.reused && fmt(j.reused) + ' frames reused',
         finished(j),
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
       ]

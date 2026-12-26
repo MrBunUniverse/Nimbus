@@ -1,5 +1,5 @@
 """Local web server. Only this Mac can reach it, and only its own page can send actions."""
-import json, mimetypes, os, re, secrets, shutil, threading, urllib.parse
+import hashlib, json, mimetypes, os, re, secrets, shutil, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .jobs import BadRequest, Farm
@@ -19,14 +19,16 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
 
     def stop_build():
         with building:
-            if build and build["proc"].poll() is None:
+            if build and build["proc"] and build["proc"].poll() is None:
                 build["proc"].kill(); build["proc"].wait(); build["cancelled"] = True
 
     def build_status():
         with building:
             if not build: return {}
-            running = build["proc"].poll() is None
-            done = sum(n[:-4].isdigit() for n in os.listdir(os.path.join(built, build["id"])) if n.endswith(".jpg"))
+            running = bool(build["proc"]) and build["proc"].poll() is None
+            have = set(os.listdir(os.path.join(built, build["id"])))
+            done = 0        # ready from the first frame on, without a gap
+            while build["first"] + done <= build["last"] and f"{build['first'] + done}.jpg" in have: done += 1
             failed = not running and not build["cancelled"] and done < build["last"] - build["first"] + 1
             return {**{k: build[k] for k in ("id", "file_id", "first", "last")}, "done": done, "running": running,
                     "error": "Blender could not build the whole preview." if failed else None}
@@ -122,11 +124,19 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
 
         def build(self, d):
             spec = farm.build_spec(d)
+            # everything that changes a picture names the folder, so moving In or Out keeps the frames already made
+            look = {k: v for k, v in spec.items() if k not in ("frame", "last", "frame_start", "frame_end", "gpu", "video", "preview")}
+            bid = hashlib.sha1(json.dumps([d["file_id"], look], sort_keys=True).encode()).hexdigest()[:12]
             with building:
-                stop_build(); build.clear(); shutil.rmtree(built, ignore_errors=True)
-                bid = secrets.token_hex(6); out = os.path.join(built, bid); os.makedirs(out)
-                try: proc = builder(farm.blend(d["file_id"]), spec, out)
-                except ValueError as e: raise BadRequest(str(e))
+                stop_build(); build.clear()
+                out = os.path.join(built, bid); os.makedirs(out, exist_ok=True)
+                # ponytail: only the latest look is kept, so switching a setting back builds again
+                for other in os.listdir(built):
+                    if other != bid: shutil.rmtree(os.path.join(built, other), ignore_errors=True)
+                proc = None
+                if any(not os.path.exists(os.path.join(out, f"{n}.jpg")) for n in range(spec["frame"], spec["last"] + 1)):
+                    try: proc = builder(farm.blend(d["file_id"]), spec, out)
+                    except ValueError as e: raise BadRequest(str(e))
                 build.update(id=bid, file_id=d["file_id"], first=spec["frame"], last=spec["last"], proc=proc, cancelled=False)
                 self.send(build_status())
 

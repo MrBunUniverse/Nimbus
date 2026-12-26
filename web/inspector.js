@@ -513,7 +513,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   function took(data) {
     const before = built
     built = data.id ? data : null
-    if (before?.id !== built?.id) {
+    if (before?.id !== built?.id || before?.first !== built?.first) {
       stop()
       fetched = 0
     }
