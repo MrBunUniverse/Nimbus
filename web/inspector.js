@@ -319,6 +319,9 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     for (const [name, value] of [['--in', a], ['--out', z]])
       $('#lanes').style.setProperty(name, (value - min) / (max - min || 1))
     canRender(at)
+    const frames = z - a + 1
+    $('#rangeInfo').textContent = frames + (frames === 1 ? ' frame' : ' frames') + ' · ' + (frames / file.scene.fps).toFixed(1) + ' s'
+    cached()
   }
   // A frame job keeps the in and out it was made with, so the frame has to be between them
   function canRender(frame) {
@@ -376,6 +379,20 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     $('#previewFrame').disabled = false
   }
   $('#previewClose').onclick = closePreview
+  // Editor keys, when the focus is not on something that uses them itself
+  addEventListener('keydown', (e) => {
+    if (!file || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog:modal')) return
+    if (e.target.closest('input, select, textarea, button, a, video, [tabindex]')) return
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (e.key === ' ') $('#play').click()
+    else if (e.key === 'i') $('#setIn').click()
+    else if (e.key === 'o') $('#setOut').click()
+    else if (step) {
+      frameNo.value = at() + step
+      frameNo.onchange()
+    } else return
+    e.preventDefault()
+  })
   $('#previewFrame').onclick = async () => {
     showFirst = false
     stop()
@@ -436,7 +453,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   function stop() {
     clearInterval(playing)
     playing = 0
-    $('#play').textContent = 'Play'
+    $('#play').setAttribute('aria-label', 'Play')
   }
   // In, Out and how much is built can all change while it plays, so ask every time
   const span = () => {
@@ -465,12 +482,21 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       const n = at() + step
       go(n < first || n > last ? first : n)
     }, length / 2)
-    $('#play').textContent = 'Pause'
+    $('#play').setAttribute('aria-label', 'Pause')
+  }
+  // The green line under the playhead: the frames that can be scrubbed
+  function cached() {
+    const { min, max } = $('#playhead'),
+      place = (n) => Math.max(0, Math.min(1, (n - min) / (max - min || 1))),
+      any = mine() && built.done
+    $('#lanes').style.setProperty('--b0', any ? place(built.first) : 0)
+    $('#lanes').style.setProperty('--b1', any ? place(built.first + built.done - 1) : 0)
   }
   function paint() {
     const running = mine() && built.running
-    $('#build').textContent = running ? 'Cancel ' + built.done + '/' + (built.last - built.first + 1) : 'Build preview'
-    $('#play').hidden = !(mine() && built.done)
+    $('#build').textContent = running ? 'Stop ' + built.done + '/' + (built.last - built.first + 1) : 'In–Out'
+    $('#play').disabled = !(mine() && built.done)
+    cached()
   }
   // Fetch each new frame once, so scrubbing never waits. A few at a time, so other requests get through
   function prefetch() {

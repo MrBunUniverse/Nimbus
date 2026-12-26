@@ -217,22 +217,44 @@ main > * { flex: none; }
 #viewport h2 { font-size: 15px; }
 main:has(#viewport:not([hidden])) > :is(#feature, #empty, #monitor) { display: none; }
 #timeline { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 10px var(--pad) 12px; border-top: 1px solid var(--line); background: var(--panel); }
-#lanes { position: relative; height: 46px; }
-#lanes::before { content: ''; position: absolute; top: 6px; height: 10px; left: calc(7px + (100% - 14px) * var(--in, 0)); width: calc((100% - 14px) * (var(--out, 1) - var(--in, 0))); border-radius: 3px; background: var(--tint); }
+/* top lane: the In and Out handles. Bottom lane: the playhead, with the range on its track and the built frames under it */
+#lanes { position: relative; height: 44px; }
+#lanes::before, #lanes::after { content: ''; position: absolute; left: calc(7px + (100% - 14px) * var(--in, 0)); width: calc((100% - 14px) * (var(--out, 1) - var(--in, 0))); }
+#lanes::before { top: 4px; height: 8px; background: var(--tint); }
+#lanes::after { left: calc(7px + (100% - 14px) * var(--b0, 0)); width: calc((100% - 14px) * (var(--b1, 0) - var(--b0, 0))); top: 38px; height: 2px; border-radius: 2px; background: var(--ok); }
 #lanes input { appearance: none; position: absolute; left: 0; width: 100%; height: 22px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; }
-#inHandle, #outHandle { top: 0; pointer-events: none; }
-#playhead { top: 24px; cursor: pointer; }
-#inHandle::-webkit-slider-thumb, #outHandle::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 14px; height: 22px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
-#inHandle::-moz-range-thumb, #outHandle::-moz-range-thumb { pointer-events: auto; width: 14px; height: 22px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
+#inHandle, #outHandle { top: -3px; pointer-events: none; }
+#playhead { top: 20px; height: 16px !important; cursor: pointer; }
+#inHandle::-webkit-slider-thumb, #outHandle::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 14px; height: 20px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
+#inHandle::-moz-range-thumb, #outHandle::-moz-range-thumb { pointer-events: auto; width: 14px; height: 20px; border: 0; border-radius: 4px; background: var(--accent); cursor: ew-resize; }
 #playhead::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: var(--track); }
-#playhead::-webkit-slider-thumb { appearance: none; width: 14px; height: 18px; margin-top: -6px; border: 0; border-radius: 4px; background: var(--ink); }
+#playhead::-webkit-slider-thumb { appearance: none; width: 14px; height: 16px; margin-top: -5px; border: 0; border-radius: 4px; background: var(--ink); }
 #playhead::-moz-range-track { height: 6px; border-radius: 99px; background: var(--track); }
-#playhead::-moz-range-thumb { width: 14px; height: 18px; border: 0; border-radius: 4px; background: var(--ink); }
-.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+#playhead::-moz-range-thumb { width: 14px; height: 16px; border: 0; border-radius: 4px; background: var(--ink); }
+/* row one moves through time, row two makes pictures: free on the left, paid on the right */
+.transport, .shoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.shoot { justify-content: space-between; margin-top: 10px; }
 .transport label { display: flex; align-items: center; gap: 6px; margin: 0; }
-.transport input { width: 68px; margin: 0; background: var(--field); border: 1px solid var(--line); }
-.transport button { padding: 0 12px; background: var(--fill); }
-.shoot { display: flex; gap: 8px; margin-left: auto; }
+.transport input { width: 56px; margin: 0; background: var(--field); border: 1px solid var(--line); }
+.transport button, .shoot button { padding: 0 10px; background: var(--fill); white-space: nowrap; }
+#play { display: grid; place-items: center; width: 36px; padding: 0; }
+#play svg { width: 16px; height: 16px; fill: currentColor; }
+#play .pause, #play[aria-label=Pause] .play { display: none; }
+#play[aria-label=Pause] .pause { display: block; }
+#rangeInfo { color: var(--muted); font-size: 12px; }
+.trim { display: flex; gap: 8px; margin-left: auto; }
+.joined { display: flex; }
+.joined > * + * { margin-left: 1px !important; }
+.joined > :first-child { border-radius: 7px 0 0 7px; }
+.joined > :last-child { border-radius: 0 7px 7px 0; }
+.joined > input { border-radius: 0 7px 7px 0; }
+.make { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.make small { margin-left: 2px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.make .joined button { min-width: 68px; }
+.paid .joined button { background: var(--tint); color: var(--accent); font-weight: 600; }
+.paid { margin-left: auto; }
+.make:has(button[hidden]) { display: none; }
+.shoot button:disabled { opacity: .4; }
 
 /* drag to resize a side panel: no width of its own, with a wider area to grab */
 .grip { flex: 0 0 0; position: relative; z-index: 4; cursor: col-resize; touch-action: none; }

@@ -163,17 +163,37 @@
             <input id="playhead" type="range" step="1" aria-label="Current frame" />
           </div>
           <div class="transport">
-            <label>In <input id="inFrame" type="number" min="0" step="1" inputmode="numeric" /></label>
+            <button type="button" id="play" aria-label="Play" title="Play In to Out (Space). Build a preview first." disabled>
+              <svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" /></svg>
+              <svg class="pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z" /></svg>
+            </button>
             <label>Frame <input id="frameNo" type="number" step="1" inputmode="numeric" /></label>
-            <label>Out <input id="outFrame" type="number" min="0" step="1" inputmode="numeric" /></label>
-            <button type="button" id="setIn" title="Start the render at the current frame">Set in</button>
-            <button type="button" id="setOut" title="End the render at the current frame">Set out</button>
-            <button type="button" id="play" hidden>Play</button>
-            <div class="shoot">
-              <button type="button" id="build" title="Workbench preview of In to Out, to scrub and play. Uses no units.">Build preview</button>
-              <button type="button" id="previewFrame" title="Workbench picture from this Mac. Uses no units.">Preview</button>
-              <button type="button" id="single" title="Render this frame on the GPU with the chosen engine">Render frame</button>
-              <button type="button" id="range" title="Render In to Out on the GPU">Render In–Out</button>
+            <span id="rangeInfo"></span>
+            <div class="trim">
+              <div class="joined">
+                <button type="button" id="setIn" title="Set In to the current frame (I)">Set in</button>
+                <input id="inFrame" aria-label="In frame" type="number" min="0" step="1" inputmode="numeric" />
+              </div>
+              <div class="joined">
+                <button type="button" id="setOut" title="Set Out to the current frame (O)">Set out</button>
+                <input id="outFrame" aria-label="Out frame" type="number" min="0" step="1" inputmode="numeric" />
+              </div>
+            </div>
+          </div>
+          <div class="shoot">
+            <div class="make" role="group" aria-label="Preview on this Mac, free">
+              <span aria-hidden="true">Preview <small>free</small></span>
+              <div class="joined">
+                <button type="button" id="previewFrame" title="Workbench picture of this frame, from this Mac. Uses no units.">Frame</button>
+                <button type="button" id="build" title="Workbench preview of In to Out, to scrub and play. Uses no units.">In–Out</button>
+              </div>
+            </div>
+            <div class="make paid" role="group" aria-label="Render on the GPU, uses units">
+              <span aria-hidden="true">Render <small>uses units</small></span>
+              <div class="joined">
+                <button type="button" id="single" title="Render this frame on the GPU with the chosen engine">Frame</button>
+                <button type="button" id="range" title="Render In to Out on the GPU">In–Out</button>
+              </div>
             </div>
           </div>
         </section>
