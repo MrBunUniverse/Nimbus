@@ -135,6 +135,13 @@ $('#stop').onclick = () =>
     '/api/gpu/stop',
   )
 $('#pause').onclick = () => post('/api/queue', { running: !state.queue_running })
+// The picture or video alone on the screen; Esc leaves too
+for (const b of document.querySelectorAll('.stage > .full'))
+  b.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : b.parentElement.requestFullscreen())
+document.addEventListener('fullscreenchange', () => {
+  for (const b of document.querySelectorAll('.stage > .full'))
+    b.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+})
 function endVideo() {
   const video = $('video')
   if (video.hidden) return

@@ -198,6 +198,15 @@ class Farm:
             return {**s, "engine": "WORKBENCH", "samples": None, "fps": None, "height": h,
                     "width": round(h * scene["width"] / scene["height"] / 2) * 2, "frame": _int(d.get("frame"), 0, 1_000_000, "Frame")}
 
+    def build_spec(self, d):
+        """A preview of In to Out, at most 360p."""
+        with self.cv:
+            spec = self.preview_spec({**d, "frame": 0}); scene = self.files[d["file_id"]]["scene"]
+            first, last = spec["frame_start"], spec["frame_end"]
+            if last - first >= 10_000: raise BadRequest("A preview can be up to 10,000 frames. Shorten the range.")
+            h = min(spec["height"], 360)
+            return {**spec, "frame": first, "last": last, "height": h, "width": round(h * scene["width"] / scene["height"] / 2) * 2}
+
     def add_job(self, d):
         with self.cv:
             f = self.files.get(d.get("file_id")) if isinstance(d.get("file_id"), str) else None

@@ -138,6 +138,8 @@ main > * { flex: none; }
 .stage:before { display: none; }
 .stage img { background: none; }
 .stage video { display: block; max-height: none; z-index: 1; background: #000; }
+.stage > .full { inset: 10px auto auto 10px; width: auto; height: auto; z-index: 2; padding: 0 12px; background: var(--panel); }
+.stage:fullscreen { border: 0; border-radius: 0; background: #000; }
 #endVideo { inset: 10px 10px auto auto; width: auto; height: auto; z-index: 2; background: var(--panel); }
 .info { padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
 #frameInfo:has(strong:empty):has(span:empty) { display: none; }

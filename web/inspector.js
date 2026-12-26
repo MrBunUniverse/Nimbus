@@ -299,7 +299,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       ? 'Editing the waiting job “' + editing.name + '”'
       : p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
-    $('#single').hidden = !!editing
+    $('#single').hidden = $('#range').hidden = !!editing
     timeline()
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
@@ -345,10 +345,12 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   $('#playhead').oninput = () => {
     frameNo.value = at()
     canRender(at())
+    scrub()
   }
   frameNo.onchange = () => {
     timeline()
     frameNo.value = at()
+    scrub()
   }
   for (const [handle, box, id] of [['inHandle', 'inFrame', 'frame_start'], ['outHandle', 'outFrame', 'frame_end']]) {
     $('#' + handle).oninput = (e) => {
@@ -367,12 +369,16 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
 
   let shot = 0 // only the newest preview may show
   function closePreview() {
+    showFirst = false
+    stop()
     shot++
     $('#viewport').hidden = true
     $('#previewFrame').disabled = false
   }
   $('#previewClose').onclick = closePreview
   $('#previewFrame').onclick = async () => {
+    showFirst = false
+    stop()
     const token = ++shot,
       frame = at(),
       image = $('#previewImage')
@@ -400,6 +406,124 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       closePreview()
       error(e.message || 'Could not render the preview. Check the local server.')
     }
+  }
+  // The built preview: one small picture per frame, so the playhead can scrub it and Play can loop it
+  let built = null, // the server's last answer
+    builtWith = null, // the settings it was built with, if this page started it
+    showFirst = false,
+    fetched = 0,
+    loading = 0,
+    asked = 0, // only the newest answer counts
+    playing = 0,
+    polling = 0
+  const look = () => JSON.stringify({ ...settings(), frame_start: 0, frame_end: 0 }) // In and Out do not change a picture
+  const mine = () => built && file && built.file_id === file.file_id
+  const ready = (n) => mine() && n >= built.first && n < built.first + built.done
+  const picture = (n) => '/api/build/' + built.id + '/' + n + '.jpg'
+  function show(n) {
+    shot++ // a single preview still on its way must not replace this
+    const image = $('#previewImage')
+    $('#viewport').hidden = image.hidden = false
+    $('#previewWait').hidden = true
+    $('#previewFrame').disabled = false
+    image.src = picture(n)
+    $('#viewportTitle').textContent = 'Frame ' + n + ' · Workbench preview' + (builtWith && builtWith !== look() ? ' · settings changed, build again' : '')
+  }
+  function scrub() {
+    stop()
+    if (ready(at())) show(at())
+  }
+  function stop() {
+    clearInterval(playing)
+    playing = 0
+    $('#play').textContent = 'Play'
+  }
+  // In, Out and how much is built can all change while it plays, so ask every time
+  const span = () => {
+    const [a, z] = range().map(Number)
+    return [Math.max(a, built.first), Math.min(z, built.first + built.done - 1)]
+  }
+  $('#play').onclick = () => {
+    if (playing) return stop()
+    const [first, last] = span()
+    if (last < first) return toast('The preview has not reached the In frame yet.')
+    const length = 1000 / file.scene.fps
+    let since = performance.now()
+    const go = (n) => {
+      $('#playhead').value = frameNo.value = n
+      canRender(n)
+      show(n)
+    }
+    go(at() >= first && at() < last ? at() : first)
+    // by the clock, so a slow picture skips frames instead of slowing the motion
+    playing = setInterval(() => {
+      const step = Math.floor((performance.now() - since) / length)
+      if (!step) return
+      since += step * length
+      const [first, last] = span()
+      if (last < first) return stop()
+      const n = at() + step
+      go(n < first || n > last ? first : n)
+    }, length / 2)
+    $('#play').textContent = 'Pause'
+  }
+  function paint() {
+    const running = mine() && built.running
+    $('#build').textContent = running ? 'Cancel ' + built.done + '/' + (built.last - built.first + 1) : 'Build preview'
+    $('#play').hidden = !(mine() && built.done)
+  }
+  // Fetch each new frame once, so scrubbing never waits. A few at a time, so other requests get through
+  function prefetch() {
+    while (loading < 3 && mine() && fetched < built.done) {
+      const image = new Image()
+      image.onload = image.onerror = () => {
+        loading--
+        prefetch()
+      }
+      loading++
+      image.src = picture(built.first + fetched++)
+    }
+  }
+  function took(data) {
+    const before = built
+    built = data.id ? data : null
+    if (before?.id !== built?.id) {
+      stop()
+      fetched = 0
+    }
+    prefetch()
+    if (showFirst && ready(built.first)) {
+      showFirst = false
+      if (!ready(at())) $('#playhead').value = frameNo.value = built.first // the frame box must name what is shown
+      canRender(at())
+      show(at())
+    }
+    paint()
+    clearTimeout(polling)
+    if (built?.running) polling = setTimeout(() => ask('/api/build'), 500)
+    else if (built?.error && before?.running) error(built.error)
+  }
+  async function ask(url, body) {
+    const token = ++asked
+    clearTimeout(polling)
+    try {
+      const response = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const data = await response.json()
+      if (token !== asked) return
+      if (!response.ok) throw Error(data.error)
+      took(data)
+    } catch (e) {
+      if (token !== asked) return
+      showFirst = false
+      error(e.message || 'Could not build the preview. Check the local server.')
+    }
+  }
+  $('#build').onclick = () => {
+    if (mine() && built.running) return ask('/api/build/cancel', {})
+    closePreview()
+    builtWith = look()
+    showFirst = true
+    ask('/api/build', { file_id: file.file_id, settings: settings() })
   }
   function update(r, value, render = true) {
     r.value = value
@@ -626,6 +750,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     $('#groups').replaceChildren(fragment)
     closePreview()
     frameNo.value = ''
+    fetched = 0
+    paint()
+    builtWith = null
+    ask('/api/build') // one built before a reload, or for the file that was open before
     refresh()
     keep()
     $('#offer').hidden = true
@@ -660,6 +788,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     sequence++
     closePreview()
     file = null
+    paint()
     rows.clear()
     groups = []
     $('#groups').replaceChildren()
@@ -738,6 +867,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   // Not a submit button: it sits before the form in the page, so Enter in a setting would press it
   $('#single').onclick = () => send('frame')
+  $('#range').onclick = () => send('full') // the job's first and last frame are In and Out
   async function send(kind) {
     if (document.activeElement?.type === 'number') document.activeElement.blur()
     if (editing && kind === 'full') return leave()

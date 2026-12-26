@@ -15,4 +15,4 @@ if __name__ == "__main__":
     print(f"Nimbus: http://127.0.0.1:{port}", flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
-    finally: print("Turning the GPU off", flush=True); farm.close()
+    finally: print("Turning the GPU off", flush=True); server.server_close(); farm.close()
