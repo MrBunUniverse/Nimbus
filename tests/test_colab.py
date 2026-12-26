@@ -2,6 +2,7 @@
 import json, os, sys, tempfile, threading, time, unittest
 
 import farm.jobs as jobs
+import subprocess
 from farm import remote
 from farm.colab import Colab
 from farm.worker import NoGpu, WorkerError
@@ -86,6 +87,11 @@ class ColabJobs(unittest.TestCase):
         remote.gpu_samples[:] = [(90, 2000, 15000), (100, 3000, 15000), (0, 1000, 15000)]
         got = remote.metrics()
         self.assertEqual((got["gpu"], got["vram_used"]), (63, 3000 * 2**20))
+
+    def test_cycles_renders_with_or_without_graphics_libraries(self):
+        say = lambda setup: subprocess.check_output(["bash", "-c", remote.CYCLES_GL, setup, "echo", "scene.blend"], text=True).strip()
+        self.assertEqual(say('exec "$@"'), "--gpu-backend opengl scene.blend")
+        self.assertEqual(say("exit 1"), "scene.blend")
 
     def test_inline_avoids_download_and_publishes_metrics(self):
         j = self.go(frame_end=6)
