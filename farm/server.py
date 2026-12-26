@@ -90,9 +90,11 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
 
         def preview(self, d):
             spec = farm.preview_spec(d)
-            try:
-                with reading: image = previewer(farm.blend(d["file_id"]), spec)
+            # never queue: abandoned previews would hold up uploads for minutes
+            if not reading.acquire(blocking=False): raise BadRequest("Blender is still busy. Try again in a moment.")
+            try: image = previewer(farm.blend(d["file_id"]), spec)
             except ValueError as e: raise BadRequest(str(e))
+            finally: reading.release()
             self.send({"image": image})
 
         def upload(self, size, name):

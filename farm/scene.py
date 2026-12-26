@@ -5,6 +5,15 @@ BLENDER = os.environ.get("FARM_BLENDER", "/Applications/Blender.app/Contents/Mac
 MAGIC = (b"BLENDER", b"\x28\xb5\x2f\xfd", b"\x1f\x8b")  # plain, zstd, gzip
 
 
+def sandboxed(*writable):
+    """A command prefix that stops Blender writing anywhere else. Scripts off is not enough: a file's
+    fluid cache can write to any folder just by being opened."""
+    if sys.platform != "darwin":
+        return []
+    allow = "".join(f"(subpath {json.dumps(os.path.realpath(p))})" for p in writable)
+    return ["/usr/bin/sandbox-exec", "-p", f'(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null"){allow})']
+
+
 def read_scene(path):
     with open(path, "rb") as f:
         if not f.read(7).startswith(MAGIC):
@@ -13,7 +22,7 @@ def read_scene(path):
         raise ValueError("Blender was not found on this Mac.")
     try:
         # scripts inside the file stay off: an uploaded .blend is untrusted
-        p = subprocess.run([BLENDER, "-b", "--factory-startup", "--disable-autoexec", path, "--python-exit-code", "1", "-P", __file__],
+        p = subprocess.run([*sandboxed(), BLENDER, "-b", "--factory-startup", "--disable-autoexec", path, "--python-exit-code", "1", "-P", __file__],
                            capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
         raise ValueError("Blender took too long to read this file.")

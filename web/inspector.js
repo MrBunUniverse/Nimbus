@@ -306,17 +306,24 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   const frameNo = $('#frameNo')
   const range = () => ['frame_start', 'frame_end'].map((id) => rows.get(id).value)
+  let dragging = false // a handle being dragged must not rescale the track under the pointer
   // The timeline shows the sidebar's first and last frame, so there is one place they are kept
   function timeline() {
     const [a, z] = range()
-    const min = Math.min(file.scene.frame_start, a, z),
-      max = Math.max(file.scene.frame_end, a, z)
+    const min = dragging ? Number($('#playhead').min) : Math.min(file.scene.frame_start, a, z),
+      max = dragging ? Number($('#playhead').max) : Math.max(file.scene.frame_end, a, z)
     const at = Math.max(min, Math.min(max, Math.round(frameNo.value === '' ? a : Number(frameNo.value))))
     for (const [id, value] of [['inHandle', a], ['outHandle', z], ['playhead', at]]) Object.assign($('#' + id), { min, max, value })
     for (const [input, value] of [[$('#inFrame'), a], [$('#outFrame'), z], [frameNo, at]])
       if (input !== document.activeElement) input.value = value
     for (const [name, value] of [['--in', a], ['--out', z]])
       $('#lanes').style.setProperty(name, (value - min) / (max - min || 1))
+    canRender(at)
+  }
+  // A frame job keeps the in and out it was made with, so the frame has to be between them
+  function canRender(frame) {
+    const [a, z] = range()
+    $('#single').disabled = frame < a || frame > z
   }
   // Moving one end past the other takes the other with it
   function trim(id, value) {
@@ -337,15 +344,24 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   const at = () => Number($('#playhead').value)
   $('#playhead').oninput = () => {
     frameNo.value = at()
+    canRender(at())
   }
   frameNo.onchange = () => {
     timeline()
     frameNo.value = at()
   }
-  $('#inHandle').oninput = (e) => trim('frame_start', e.target.valueAsNumber)
-  $('#outHandle').oninput = (e) => trim('frame_end', e.target.valueAsNumber)
-  $('#inFrame').onchange = (e) => trim('frame_start', e.target.valueAsNumber)
-  $('#outFrame').onchange = (e) => trim('frame_end', e.target.valueAsNumber)
+  for (const [handle, box, id] of [['inHandle', 'inFrame', 'frame_start'], ['outHandle', 'outFrame', 'frame_end']]) {
+    $('#' + handle).oninput = (e) => {
+      dragging = true // only for this redraw, so a drag that never sends "change" cannot leave it set
+      trim(id, e.target.valueAsNumber)
+      dragging = false
+    }
+    $('#' + handle).onchange = () => refresh() // let go: fit the track to the new range
+    $('#' + box).onchange = (e) => {
+      trim(id, e.target.valueAsNumber)
+      e.target.value = rows.get(id).value // it may still have focus, which timeline() leaves alone
+    }
+  }
   $('#setIn').onclick = () => trim('frame_start', at())
   $('#setOut').onclick = () => trim('frame_end', at())
 
@@ -729,11 +745,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     const values = settings()
     if (values.frame_end < values.frame_start)
       return error('The last frame must be at least the first frame.')
-    if (kind === 'frame') {
-      // a frame outside in and out can still be rendered by itself
-      values.frame_start = Math.min(values.frame_start, at())
-      values.frame_end = Math.max(values.frame_end, at())
-    }
     if (editing) {
       const job = editing
       if ((await store(job.id, values)) && editing === job) {
@@ -752,6 +763,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       },
       plan(),
     )
+    if (ok) closePreview() // it would hide the new job
     if (ok && !wide.matches) display(false)
   }
   return {

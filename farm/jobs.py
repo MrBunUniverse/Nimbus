@@ -193,6 +193,7 @@ class Farm:
             f = self.file(fid); scene = f["scene"]
             if not scene["camera"]: raise BadRequest("This scene has no active camera.")
             s = clean_settings(d.get("settings"), scene, f["controls"])
+            s["changes"].pop("cycles/denoiser", None)       # OptiX is for the Colab GPU: this Mac's Blender refuses it
             h = min(s["height"] or scene["height"], 720) // 2 * 2
             return {**s, "engine": "WORKBENCH", "samples": None, "fps": None, "height": h,
                     "width": round(h * scene["width"] / scene["height"] / 2) * 2, "frame": _int(d.get("frame"), 0, 1_000_000, "Frame")}

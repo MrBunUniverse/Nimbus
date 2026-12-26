@@ -190,6 +190,7 @@ class Http(Base):
         got = self.previewed
         self.assertEqual((got["engine"], got["frame"], got["width"], got["height"], got["changes"]), ("WORKBENCH", 30, 1280, 720, {"cycles/max_bounces": 8}))
         self.assertEqual(self.f.jobs, [])
+        self.assertNotIn("cycles/denoiser", got["changes"])
         for bad in ({"frame": -1}, {"frame": "1"}, {"file_id": "zz"}, {"file_id": []}, {"settings": {**SET, "changes": {"no/such": 1}}}):
             self.assertEqual(self.call("POST", "/api/preview", {**body, **bad})[0].status, 400, bad)
     def test_rejects(self):

@@ -4,7 +4,7 @@ import base64, json, os, subprocess, sys, tempfile
 
 def render_preview(blend, spec):
     """A PNG data URL. `spec` is a job's settings plus width, height and the Blender frame."""
-    from .scene import BLENDER
+    from .scene import BLENDER, sandboxed
     if not os.path.exists(BLENDER):
         raise ValueError("Blender was not found on this Mac.")
     with tempfile.TemporaryDirectory() as tmp:
@@ -13,7 +13,7 @@ def render_preview(blend, spec):
             json.dump(spec, f)
         try:
             # scripts inside the file stay off: an uploaded .blend is untrusted
-            subprocess.run([BLENDER, "-b", "--factory-startup", "--disable-autoexec", blend, "--python-exit-code", "1", "-P", __file__, "--", job, out],
+            subprocess.run([*sandboxed(tmp), BLENDER, "-b", "--factory-startup", "--disable-autoexec", blend, "--python-exit-code", "1", "-P", __file__, "--", job, out],
                            capture_output=True, timeout=180)
         except subprocess.TimeoutExpired:
             raise ValueError("Blender took too long to render this frame.")
@@ -33,7 +33,7 @@ def _inside_blender():
     s = bpy.context.scene
     prepare(s, spec)
     r = s.render
-    r.use_compositing = r.use_sequencer = False     # File Output nodes in an uploaded file could write anywhere
+    r.use_compositing = r.use_sequencer = r.use_multiview = False     # one picture, from the camera; stereo would write two
     s.frame_set(spec["frame"])
     r.filepath = out
     bpy.ops.render.render(write_still=True)
