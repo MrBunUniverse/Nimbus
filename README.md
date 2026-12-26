@@ -24,6 +24,7 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 - Only the session named `renderfarm` is ever stopped. Yours are left alone.
 
 - Start: `python3 run.py`, then open http://127.0.0.1:8420
+- Mac app: `./make-app.sh` builds `Nimbus.app`, which starts the server if needed and opens the page
 - Tests: `python3 -m unittest discover -s tests` (never touches Colab)
 - Settings check on a real file, no rendering: see the top of `tests/blender_controls.py`
 - Needs: `uv tool install google-colab-cli`, signed in once with `colab usage`, Python 3.12+, Blender in /Applications (reads scene settings and renders Workbench previews), `ffmpeg` for the MP4

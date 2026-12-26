@@ -3,3 +3,4 @@ data-simulated/
 __pycache__/
 .DS_Store
 .env
+Nimbus.app/
