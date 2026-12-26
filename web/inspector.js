@@ -603,7 +603,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       r.write = () => (input.checked = r.value)
       input.onchange = () => update(r, input.checked)
     } else if (c.type === 'enum') {
-      const current = make('small', row, 'selection')
       value.classList.add('menu')
       c.options.forEach((o, i) => {
         const opt = new Option(o.label, String(i))
@@ -613,7 +612,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       r.write = () => {
         input.selectedIndex = c.options.findIndex((o) => o.value === r.value)
         input.title = input.selectedOptions[0]?.textContent || ''
-        current.textContent = input.title.length > 19 ? input.title : ''
         if (r.tip) {
           r.tip.textContent =
             [c.help, c.options[input.selectedIndex]?.help].filter(Boolean).join('\n') || input.title
@@ -640,7 +638,6 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         const write = r.write
         r.write = () => {
           write()
-          current.textContent = ''
           picks.forEach((b, i) => b.setAttribute('aria-pressed', c.options[i].value === r.value))
         }
       }
