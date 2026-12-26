@@ -206,6 +206,8 @@ class Http(Base):
         r, b = self.call("GET", f"/api/build/{s['id']}/{s['first']}.jpg"); self.assertEqual((b, r.getheader("Cache-Control")), (b"jpg", "max-age=86400"))
         s = json.loads(self.call("POST", "/api/build/cancel", {})[1]); self.assertEqual((s["running"], s["error"], s["done"]), (False, None, 2))
         self.assertEqual(self.call("POST", "/api/build", {"file_id": "zz", "settings": SET})[0].status, 400)
+        s = json.loads(self.call("POST", "/api/build", {"file_id": "f1", "settings": {**SET, "frame_start": 3, "frame_end": 8}})[1])
+        self.assertEqual((s["first"], s["last"]), (3, 8))
         self.assertEqual(self.f.jobs, [])
     def test_rejects(self):
         self.assertEqual(self.call("POST", "/api/files?name=a.blend", b"nope")[0].status, 400)

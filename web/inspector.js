@@ -299,7 +299,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       ? 'Editing the waiting job “' + editing.name + '”'
       : p.width + ' × ' + p.height + (p.samples ? ' · ' + p.samples + ' samples' : '') + ' · ' + p.fps + ' fps'
     $('#test').textContent = editing ? 'Save changes' : 'Test 5 frames'
-    $('#single').hidden = !!editing
+    $('#single').hidden = $('#range').hidden = !!editing
     timeline()
     $('#full').textContent = editing ? 'Cancel' : rows.get('video').value ? 'Render full video' : 'Render all frames'
     changed()
@@ -865,6 +865,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   }
   // Not a submit button: it sits before the form in the page, so Enter in a setting would press it
   $('#single').onclick = () => send('frame')
+  $('#range').onclick = () => send('full') // the job's first and last frame are In and Out
   async function send(kind) {
     if (document.activeElement?.type === 'number') document.activeElement.blur()
     if (editing && kind === 'full') return leave()
