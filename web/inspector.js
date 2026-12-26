@@ -494,7 +494,9 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     prefetch()
     if (showFirst && ready(built.first)) {
       showFirst = false
-      show(ready(at()) ? at() : built.first)
+      if (!ready(at())) $('#playhead').value = frameNo.value = built.first // the frame box must name what is shown
+      canRender(at())
+      show(at())
     }
     paint()
     clearTimeout(polling)

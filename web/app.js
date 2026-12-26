@@ -41,6 +41,13 @@ function restoreLibrary() {
 }
 restoreLibrary()
 compact.onchange = restoreLibrary
+// The picture or video alone on the screen; Esc leaves too
+for (const b of document.querySelectorAll('.stage > .full'))
+  b.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : b.parentElement.requestFullscreen())
+document.addEventListener('fullscreenchange', () => {
+  for (const b of document.querySelectorAll('.stage > .full'))
+    b.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+})
 $('#libraryToggle').onclick = () => {
   const open = $('#library').hidden
   if (compact.matches && open) inspector.hide()
