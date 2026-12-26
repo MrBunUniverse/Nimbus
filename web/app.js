@@ -605,7 +605,14 @@ function feature(j) {
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
   put('#ready', ready(j))
   $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
-  $('#meter div').style.width = pct + '%'
+  // one block per frame; a block stands for several once they would be thinner than 5px
+  const meter = $('#meter'),
+    each = Math.max(1, Math.ceil(j.frames_total / Math.floor((meter.clientWidth || 500) / 5))),
+    blocks = Math.max(1, Math.ceil(j.frames_total / each)),
+    filled = j.frames_done >= j.frames_total ? blocks : Math.floor(j.frames_done / each)
+  meter.style.setProperty('--blocks', blocks)
+  meter.title = each > 1 ? 'Each block is ' + each + ' frames' : 'Each block is one frame'
+  $('#meter div').style.width = (100 * filled) / blocks + '%'
   const tab =
     j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
   put('title', tab + ' · ' + j.name + ' · Nimbus')
@@ -619,7 +626,7 @@ function feature(j) {
       ((waiting || j.note === 'Stopping' || j.status === 'finishing') && j.note) ||
       [
         fmt(j.units_used) + ' units used',
-        j.reused && fmt(j.reused) + ' frames reused',
+        j.reused && fmt(j.reused) + (j.reused === 1 ? ' frame reused' : ' frames reused'),
         finished(j),
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
       ]
