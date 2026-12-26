@@ -428,3 +428,12 @@
 #drop {
   z-index: 3;
 }
+/* keeps a first heading's margin inside, so a sliding section does not jump */
+.fold {
+  display: flow-root;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .disclose:before {
+    transition: transform 380ms cubic-bezier(0.65, 0, 0.35, 1);
+  }
+}

@@ -109,6 +109,31 @@ function showTip(help, text) {
   bubble.style.top =
     (at.bottom + 4 + box.height > clientHeight - 8 ? at.top - 4 - box.height : at.bottom + 4) + 'px'
 }
+// Opens or closes a section, unless it is already sliding there.
+function setOpen(body, open) {
+  if (body.sliding === open) return
+  delete body.sliding
+  body.getAnimations().forEach((a) => a.cancel())
+  body.hidden = !open
+}
+// `change` flips a section's state and calls setOpen; this animates between the two.
+function slide(body, change) {
+  const look = () => {
+    const s = getComputedStyle(body)
+    return { height: body.getBoundingClientRect().height + 'px', opacity: s.opacity, marginBottom: s.marginBottom, overflow: 'hidden' }
+  }
+  const none = { height: '0px', opacity: 0, marginBottom: '0px', overflow: 'hidden' }
+  const from = body.hidden ? none : look() // mid-slide, this is how it looks now
+  delete body.sliding
+  body.getAnimations().forEach((a) => a.cancel())
+  change()
+  const open = !body.hidden
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  body.hidden = false // stays on screen while it closes
+  body.sliding = open
+  const a = body.animate([from, open ? look() : none], { duration: 380, easing: 'cubic-bezier(.65, 0, .35, 1)', fill: 'forwards' })
+  a.onfinish = () => setOpen(body, (delete body.sliding, open))
+}
 export function createInspector({ error, gpus, submit, save: store, toast, changed }) {
   const panel = $('#inspector'),
     form = $('#settings'),
@@ -271,7 +296,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         section.node.hidden = !match
         if (section.body) {
           const open = !!term || only || section.open
-          section.body.hidden = !open
+          setOpen(section.body, open)
           section.rows[0].disclosure.setAttribute('aria-expanded', open)
         }
         found ||= match
@@ -283,7 +308,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       group.node.hidden = !found
       group.badge.textContent = count || ''
       const open = group.basic || group.alone || all || (expanded.get(group.id) ?? OPEN.includes(group.id))
-      group.body.hidden = !open
+      setOpen(group.body, open)
       group.toggle?.setAttribute('aria-expanded', open)
     }
     for (const t of tabs) {
@@ -590,8 +615,10 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     if (fold) {
       r.disclosure = name
       name.onclick = () => {
-        section.open = !section.open
-        refresh()
+        slide(section.body, () => {
+          section.open = !section.open
+          refresh()
+        })
       }
     }
     const value = make('div', row, 'value')
@@ -747,14 +774,16 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
         tab: tabOf(g),
         node,
         badge: make('span', head, 'badge'),
-        body: make('div', node),
+        body: make('div', node, 'fold'),
       }
       if (!basic && !alone) {
         group.toggle = head
         head.onclick = () => {
-          expanded.set(g.id, head.getAttribute('aria-expanded') !== 'true')
-          save('expanded', [...expanded])
-          refresh()
+          slide(group.body, () => {
+            expanded.set(g.id, head.getAttribute('aria-expanded') !== 'true')
+            save('expanded', [...expanded])
+            refresh()
+          })
         }
       }
       group.sections = g.sections.map((s) => {
