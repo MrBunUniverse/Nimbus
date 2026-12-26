@@ -119,7 +119,11 @@ def disk_rates():
     global io_sample
     if not process or process.poll() is not None: return {}
     try:
-        with open(f"/proc/{process.pid}/io") as f:
+        pid = process.pid
+        try:                                    # a half job runs Blender from a shell
+            with open(f"/proc/{pid}/task/{pid}/children") as f: pid = int(f.read().split()[0])
+        except (OSError, ValueError, IndexError): pass
+        with open(f"/proc/{pid}/io") as f:
             counters = dict(line.split() for line in f)
         now = time.monotonic()
         read, written = int(counters["read_bytes:"]), int(counters["write_bytes:"])
@@ -208,6 +212,9 @@ def collect(saved, wait=4, most=30_000_000, after=0, inline=True):
         time.sleep(.3)
     sample = metrics()
     live = status(after)
+    try:
+        with open(os.path.join(OUT, "tmp", "note.txt")) as f: live["note"] = f.read()
+    except OSError: pass
     try:                                        # read after listing: a frame is listed before it appears
         with open(os.path.join(OUT, "tmp", "made.json")) as f: live["made"] = json.load(f)
     except (OSError, ValueError): pass

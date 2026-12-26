@@ -301,10 +301,14 @@ class Farm:
                 if st != "queued": raise BadRequest("This job has already started, so it cannot be changed.")
                 f = self.files.get(j["file_id"])
                 if not f: raise BadRequest("Add the Blender file again.")
-                new = self._plan(f, j["kind"], d.get("settings"), j.get("frame")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview")}
+                new = self._plan(f, j["kind"], d.get("settings"), j.get("frame")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview", "half")}
                 if look(new["settings"]) != look(j["settings"]):      # never mix frames with different settings in one folder
                     j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"])); j.pop("generated", None)
                 if look(new["settings"]) != look(j["settings"]) or new["settings"]["gpu"] != j["settings"]["gpu"]: j.update(sec_per_frame=None)
+                if not new["settings"]["half"] and j.get("generated"):      # keep the renders, drop only what was made between them
+                    for n in j.pop("generated"):
+                        if os.path.isfile(self.frame(j, n)): os.remove(self.frame(j, n))
+                    j.update(frames_done=0, last=None)
                 j.update(new, note="", wait=False); self.retry_at = 0
             elif action == "reveal":
                 if not os.path.isdir(self.out(j)): raise BadRequest("This job has no files yet.")

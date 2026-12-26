@@ -9,7 +9,7 @@ without restriction, including without limitation the rights to use, copy, modif
 and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following
 conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of
 the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED."""
-import hashlib, json, os, urllib.request
+import hashlib, json, os, signal, urllib.request
 
 import numpy as np
 import torch
@@ -22,6 +22,7 @@ WEIGHTS = os.path.join(ROOT, "flownet.pkl")
 URL = "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl"
 SHA256 = "6615790efd627772917205db291f51cd392528a157ecbb2ecaeec3bff8eb6de2"
 TOO_DIFFERENT = .2      # mean pixel change between neighbours (0 to 1) that means a cut or flash, not motion
+STUCK = 300             # seconds without finishing a step before this gives up and Blender renders the rest
 
 
 def conv(i, o, stride):
@@ -139,9 +140,11 @@ def run(root=ROOT):
     except FileNotFoundError: pass
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu" and "COLAB_RELEASE_TAG" in os.environ: raise SystemExit("Error: No GPU for the in-between frames.")
+    signal.alarm(STUCK)         # ends the process, even inside a stalled download or a hung GPU call: the GPU is billed
     net = load(device)
     made, refused = [], 0
     for n in pairs:
+        signal.alarm(STUCK)
         a, b = (picture(os.path.join(keep, f"{m:05d}.png"), device) for m in (n - 1, n + 1))
         if a is None or b is None or a.shape != b.shape or (a - b).abs().mean() > TOO_DIFFERENT: refused += 1; continue
         part = os.path.join(tmp, "between.png")
@@ -150,6 +153,7 @@ def run(root=ROOT):
         with open(os.path.join(tmp, "made.part"), "w") as f: json.dump(made, f)
         os.replace(os.path.join(tmp, "made.part"), os.path.join(tmp, "made.json"))
         os.replace(part, os.path.join(out, f"{n:05d}.png"))
+    signal.alarm(0)
     if refused: print(f"Error: {refused} in-between frame(s) left for Blender: a sharp change, or not a plain colour picture.")
 
 

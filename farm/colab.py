@@ -158,7 +158,7 @@ class Colab:
                 if not started:
                     self.say(3)
                     anchors = self._send_anchors(left, out, job.get("generated", []), stop) if half else False
-                    spec = {"half": bool(half), "total": job["output_total"], "anchors": anchors, "preview": s.get("preview", False) and not job.get("frames_done"), "engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
+                    spec = {"half": bool(half), "step": bool(job["kind"] == "full" and s.get("half")), "total": job["output_total"], "anchors": anchors, "preview": s.get("preview", False) and not job.get("frames_done"), "engine": s.get("engine", "CYCLES"), "blend": name, "frames": sorted(left), "width": job["width"], "height": s["height"] and job["height"], **{k: s[k] for k in ("samples", "fps", "frame_start", "frame_end", "changes")}}
                     self._call(f"start(json.loads({json.dumps(spec)!r}))", stop=stop); started = True
                 inline = inline_budget >= 256 * 1024
                 after = self.performance.get("draft", 0)
@@ -176,6 +176,7 @@ class Colab:
                                     "pending": got.get("pending", 0), "receiving": len(got["frames"])}
                 saved = []
                 made.update(got.get("made", []))
+                if got.get("note"): self.warn(job, got["note"])
                 if got["frames"]:
                     try:
                         saved = self._fetch(got["frames"], left, out, stop, got.get("archive"), mark=lambda n: n in made and self.mark(job, n))
@@ -213,6 +214,7 @@ class Colab:
             tar = os.path.join(tmp, "anchors.tar")
             with tarfile.open(tar, "w") as t:
                 for p in paths: t.add(p, os.path.basename(p))
+            self._call("beat(3600)")            # a big upload must not outlast the watchdog
             self._upload(tar, "farm/anchors.tar", stop)
         return True
 

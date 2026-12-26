@@ -1,5 +1,5 @@
 """Runs inside Blender on the Colab machine: applies a job's settings and renders its frames. Never run it on the Mac."""
-import bisect, json, os, re, subprocess, sys, time
+import bisect, json, math, os, re, subprocess, sys, time
 
 WEIGHTS = "/usr/share/nvidia/nvoptix.bin"
 # Colab has the OptiX libraries but not the denoiser's weights. They ship in the driver's graphics package.
@@ -59,10 +59,29 @@ def shots(s, at):
     return lambda n: marks[max(0, bisect.bisect_right(frames, at(n)) - 1)][1] if marks else None
 
 
-def blendable(s):
-    """The in-between model takes plain 8-bit colour. Stamped text changes every frame."""
+def why_not_blendable(s):
+    """The in-between model takes plain 8-bit colour of one shot. Also drops an alpha channel that would be solid."""
     r = s.render; image = r.image_settings
-    return image.color_mode == "RGB" and image.color_depth == "8" and not r.use_stamp and not r.film_transparent
+    if r.film_transparent: return "the background is transparent"
+    if image.color_depth != "8": return "the output is not 8-bit"
+    if image.color_mode == "BW": return "the output is black and white"
+    if r.use_stamp: return "text is stamped on the frames"
+    if r.use_sequencer and s.sequence_editor and len(s.sequence_editor.strips): return "the sequencer can cut between shots"
+    image.color_mode = "RGB"
+    return None
+
+
+def pose(camera):
+    """Where the camera is, where it looks and how wide."""
+    m = camera.matrix_world; data = camera.data
+    return (tuple(m.translation), tuple(m.col[2][:3]) + tuple(m.col[1][:3]), (getattr(data, "lens", 0), getattr(data, "ortho_scale", 0)))
+
+
+def jumps(before, at, after):
+    """True when the middle pose is not on the way from the one before to the one after: a cut made with keyframes."""
+    for a, b, c, floor in zip(before, at, after, (1e-3, 2e-3, .1)):
+        if math.dist(b, [(x + y) / 2 for x, y in zip(a, c)]) > .25 * math.dist(a, c) + floor: return True
+    return False
 
 
 def render_frames(bpy, s, spec, at, out):
@@ -84,19 +103,25 @@ def render_frames(bpy, s, spec, at, out):
             last = time.monotonic()
             report(*map(int, match.groups()))
 
-    real, keep = set(spec["frames"]), None
-    if spec.get("half") and blendable(s):
-        shot, total = shots(s, at), spec["total"]
-        real = {n for n in real if anchor(n, total, shot)}
-        keep = os.path.join(os.path.dirname(out), "keep")
-        os.makedirs(keep, exist_ok=True)
-        with open(os.path.join(tmp, "pairs.json"), "w") as f: json.dump([n for n in spec["frames"] if n not in real], f)
+    real, keep, pairs, steps, poses = set(spec["frames"]), None, [], spec["frames"], {}
+    if spec.get("step"):        # a half job: go through every frame in order, so simulations match a full render
+        steps = range(1, min(spec["total"], spec["frames"][-1] + 1) + 1)
+        why = why_not_blendable(s)
+        if spec.get("half") and why:
+            with open(os.path.join(tmp, "note.txt"), "w") as f: f.write(f"Every frame is being rendered, because {why}.")
+        elif spec.get("half"):
+            shot, total = shots(s, at), spec["total"]
+            pairs = [n for n in spec["frames"] if not anchor(n, total, shot)]
+            real -= set(pairs)
+            keep = os.path.join(os.path.dirname(out), "keep")
+            os.makedirs(keep, exist_ok=True)
     first = next((n for n in spec["frames"] if n in real), None)
 
     bpy.app.handlers.render_stats.append(stats)
     try:
-        for n in spec["frames"]:
-            x = at(n); s.frame_set(int(x), subframe=x - int(x))     # also for a skipped frame: simulations need every step
+        for n in steps:
+            x = at(n); s.frame_set(int(x), subframe=x - int(x))
+            if pairs: poses[n] = pose(s.camera)
             if n not in real: continue
             r = s.render
             r.filepath = part
@@ -123,6 +148,8 @@ def render_frames(bpy, s, spec, at, out):
             if keep: os.link(done, os.path.join(keep, f"{n:05d}.png"))     # stays after the Mac has collected it
     finally:
         bpy.app.handlers.render_stats.remove(stats)
+    if pairs:       # one left out here is not made from its neighbours: it is rendered afterwards
+        with open(os.path.join(tmp, "pairs.json"), "w") as f: json.dump([n for n in pairs if not jumps(poses[n - 1], poses[n], poses[n + 1])], f)
 
 
 def main():

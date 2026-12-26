@@ -1,7 +1,7 @@
 """python3 -m unittest -v   (simulated GPU, never touches Colab)"""
 import sys, subprocess, http.client, json, os, tempfile, threading, time, unittest
 from farm.jobs import BadRequest, Farm, clean_changes, clean_settings, output_total, test_frames as spread
-from farm.blender_job import anchor
+from farm.blender_job import anchor, jumps
 from farm.server import make_server
 from farm.worker import Simulator, WorkerError
 
@@ -46,6 +46,24 @@ class Queue(Base):
         self.assertEqual(k["reused"], 7)                                    # only the rendered ones
         self.assertNotIn("generated", k)
         self.assertEqual(real, {n: os.stat(self.f.frame(j, n)).st_mtime_ns for n in real})
+
+    def test_turning_half_off_on_a_waiting_job_keeps_its_renders(self):
+        self.f.set_queue(False)
+        j = self.add(half=True); folder = self.f.out(j); os.makedirs(folder)
+        for n in (1, 2, 3):
+            with open(self.f.frame(j, n), "w") as f: f.write("x")
+        j["generated"] = [2]
+        self.f.act(j["id"], "update", {"settings": {**SET, "half": False}})
+        self.assertEqual((self.f.out(j), sorted(os.listdir(folder))), (folder, ["00001.png", "00003.png"]))
+        self.assertNotIn("generated", j)
+
+    def test_a_camera_jump_made_with_keyframes_is_not_blended(self):
+        at = lambda x, lens=50: ((x, 0, 0), (0, 0, 1, 0, 1, 0), (lens, 0))
+        self.assertFalse(jumps(at(0), at(1), at(2)))                # a steady move
+        self.assertFalse(jumps(at(0), at(0), at(0)))
+        self.assertTrue(jumps(at(0), at(0), at(5)))                 # jumps after the middle frame
+        self.assertTrue(jumps(at(0), at(5), at(5)))                 # jumps before it
+        self.assertTrue(jumps(at(0), at(0, 85), at(0, 85)))         # a lens cut
 
     def test_half_only_changes_full_renders(self):
         j = self.add("test", half=True); self.done(j)

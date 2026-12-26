@@ -14,6 +14,7 @@ sys.path.insert(0, {root!r})
 from farm.worker import fake_png
 from farm.blender_job import anchor
 job, out = sys.argv[-2:]; spec = json.load(open(job))
+assert spec["step"] or not spec["half"]
 frames = spec["frames"]
 if spec["half"]:
     real = [n for n in frames if anchor(n, spec["total"], lambda m: None)]
