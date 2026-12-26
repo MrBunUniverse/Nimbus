@@ -673,37 +673,25 @@ footer button {
   min-height: 32px;
   color: var(--blue);
 }
-#steps {
-  margin: 24px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 14px;
-  color: var(--muted);
+#steps { font-variant-numeric: tabular-nums; }
+#stepName { font-weight: 600; }
+#stepTime { color: var(--muted); }
+#steps .segbar { display: flex; gap: 3px; height: 8px; margin: 10px 0 8px; }
+#steps .segbar > div { flex-basis: 0; min-width: 10px; overflow: hidden; border-radius: 4px; background: var(--fill); }
+#steps .segbar > div > div { position: relative; overflow: hidden; height: 100%; border-radius: 4px; background: var(--accent); }
+#steps ol { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+#steps li { display: flex; align-items: center; gap: 6px; }
+#steps li::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+#steps li.past { color: var(--ink); }
+#steps li.now { color: var(--accent); font-weight: 500; }
+#steps li.past::before, #steps li.now::before { background: var(--accent); }
+#steps li.now::before { box-shadow: 0 0 0 2px var(--tint); }
+#steps em { padding: 0 6px; border-radius: 99px; background: var(--fill); color: var(--muted); font-size: 11px; font-style: normal; font-weight: 400; }
+@media (prefers-reduced-motion: no-preference) {
+  #steps .segbar > div > div { transition: width 1s linear; }
+  #steps .segbar > .now > div::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, #5ac8fa, transparent); animation: shimmer 1.8s linear infinite; }
 }
-#steps li {
-  padding: 3px 0;
-}
-#steps li:before {
-  content: '';
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 12px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--muted);
-}
-#steps .past:before {
-  background: #29a45c;
-  box-shadow: none;
-}
-#steps .now {
-  color: var(--ink);
-  font-weight: 500;
-}
-#steps .now:before {
-  background: var(--blue);
-  box-shadow: none;
-}
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 #launch p {
   margin: 6px 0 0;
 }

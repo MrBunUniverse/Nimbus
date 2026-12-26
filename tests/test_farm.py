@@ -159,6 +159,14 @@ class Settings(unittest.TestCase):
             with self.assertRaises(BadRequest, msg=(i, v)): clean_changes({i: v}, CTL)
 
 
+class Steps(Base):
+    def test_time_of_each_step_is_kept_for_next_time(self):
+        now = time.time()
+        self.f._learn({"0": now - 100, "1": now - 70, "3": now - 10})     # the upload was skipped
+        self.assertEqual(self.f.usual, [30, 60, 30, 10])
+        self.f.save(); self.assertEqual(json.load(open(self.f.path))["usual"], [30, 60, 30, 10])
+
+
 class Http(Base):
     def setUp(self):
         super().setUp()

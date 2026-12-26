@@ -516,20 +516,42 @@ function filmstrip(parent, j, choose) {
   }
 }
 const STEPS = ['Get a GPU', 'Install Blender', 'Upload the file', 'Load the scene']
-function steps(now) {
-  const list = $('#steps')
-  list.hidden = now == null
-  if (now == null || list.dataset.now === String(now)) return
-  list.dataset.now = now
-  list.replaceChildren(
-    ...STEPS.map((text, i) => {
+// One segment per step of getting ready, as wide as it usually takes (H3 Studio's run panel)
+function steps(j) {
+  const box = $('#steps')
+  box.hidden = !j
+  if (!j) return
+  const bar = box.querySelector('.segbar'),
+    list = box.querySelector('ol')
+  if (!list.children.length)
+    for (const text of STEPS) {
+      bar.append(document.createElement('div'))
+      bar.lastChild.append(document.createElement('div'))
       const li = document.createElement('li')
-      li.textContent = text
-      li.className = i < now ? 'past' : i === now ? 'now' : ''
-      if (i === now) li.setAttribute('aria-current', 'step')
-      return li
-    }),
-  )
+      li.append(text, document.createElement('em'))
+      list.append(li)
+    }
+  const now = Date.now() / 1000,
+    marks = j.marks || {},
+    usual = state.usual
+  STEPS.forEach((text, i) => {
+    const li = list.children[i],
+      part = bar.children[i]
+    const at = i === j.step ? 'now' : i < j.step ? 'past' : ''
+    const next = Object.keys(marks).map(Number).filter((k) => k > i).sort((a, b) => a - b)[0]
+    const took = marks[i] && next != null ? marks[next] - marks[i] : 0
+    li.className = part.className = at
+    part.style.flexGrow = usual[i]
+    // the last few percent wait for the real thing
+    part.firstChild.style.width = at === 'past' ? '100%' : at ? Math.max(6, Math.min(92, (100 * (now - marks[i])) / usual[i] || 0)) + '%' : '0'
+    li.lastChild.textContent = at === 'past' ? (took >= 1 ? time(took) : 'ready') : at ? time(now - (marks[i] || now)) : '~' + time(usual[i])
+    if (at === 'now') li.setAttribute('aria-current', 'step')
+    else li.removeAttribute('aria-current')
+  })
+  put('#stepName', STEPS[j.step])
+  const left = usual.slice(j.step).reduce((a, b) => a + b, 0) - (now - (marks[j.step] || now))
+  put('#stepTime', time(now - (marks[0] || now)) + ' elapsed' + (left > 0 ? ' · ~' + time(left) + ' left' : ''))
+  bar.setAttribute('aria-valuetext', STEPS[j.step] + ', step ' + (j.step + 1) + ' of ' + STEPS.length)
 }
 function feature(j) {
   const active = ['preparing', 'rendering', 'finishing'].includes(j.status)
@@ -577,7 +599,7 @@ function feature(j) {
   put('#title', j.name.replaceAll('_', '_\u200b'))
   const preparing = j.status === 'preparing' && !p
   $('#progress').hidden = !active || preparing
-  steps(preparing && j.note !== 'Stopping' ? j.step : null)
+  steps(preparing && j.note !== 'Stopping' ? j : null)
   const pct = j.frames_total ? (100 * j.frames_done) / j.frames_total : 0
   put('#percent', Math.floor(pct) + '%')
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
@@ -589,11 +611,12 @@ function feature(j) {
   put('title', tab + ' · ' + j.name + ' · Nimbus')
   put('#count', fmt(j.frames_done) + ' of ' + fmt(j.frames_total) + ' frames')
   put('#speed', j.sec_per_frame == null ? '' : fmt(j.sec_per_frame) + ' s/frame')
+  // while getting ready, the step bar says it all
+  $('#detail').hidden = preparing && !j.error && j.note !== 'Stopping'
   put(
     '#detail',
     j.error ||
       ((waiting || j.note === 'Stopping' || j.status === 'finishing') && j.note) ||
-      (preparing && 'This usually takes about 4 minutes.') ||
       [
         fmt(j.units_used) + ' units used',
         finished(j),
