@@ -3,7 +3,8 @@ import json, math, os, re, secrets, shutil, subprocess, threading, time
 
 from .worker import GpuLost, NoGpu, WorkerError
 
-GPUS = [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": None, "blurb": "Heavy scenes"}]
+GPUS = [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": None, "blurb": "Heavy scenes"},
+        {"id": "A100", "rate": None, "blurb": "More memory than L4, no ray tracing"}]
 RATE = {g["id"]: g["rate"] for g in GPUS}
 ACTIVE = ("preparing", "rendering", "finishing")
 MIN_DISK_GB = 2

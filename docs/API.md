@@ -18,7 +18,7 @@ During rendering, `performance` holds the latest Colab sample. It is empty when 
   "account": {"connected": true, "units": 781.8, "rate": 2.73, "other_sessions": 1},
   "gpu": {"state": "off", "type": null, "since": null, "note": ""},
   "prefs": {"reserve_units": 5, "idle_minutes": 5},
-  "gpus": [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": null, "blurb": "Heavy scenes"}],
+  "gpus": [{"id": "T4", "rate": 1.32, "blurb": "Quick tests"}, {"id": "L4", "rate": 2.73, "blurb": "Recommended"}, {"id": "G4", "rate": null, "blurb": "Heavy scenes"}, {"id": "A100", "rate": null, "blurb": "More memory than L4, no ray tracing"}],
   "disk_free_gb": 16.1,
   "queue_running": true,
   "jobs": []
