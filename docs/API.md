@@ -51,6 +51,8 @@ During rendering, `performance` holds the latest Colab sample. It is empty when 
 
 `settings.preview` defaults to false. Enable it to render separate drafts before the first final frame. It does not invalidate existing output.
 
+`settings.half` defaults to false. On a full job, Blender renders every second frame and Practical-RIFE makes the ones between on the same GPU. `generated` counts them, `frames_total` still counts every frame, and `warning` (only when it happens) says that some were rendered instead. Generated frames are never reused by another job.
+
 null in height/samples/fps = as saved in the .blend. `changes` holds only the controls that differ from the file (see Controls).
 
 ## Actions (JSON body, all return the new state unless noted)

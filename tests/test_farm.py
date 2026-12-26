@@ -1,6 +1,7 @@
 """python3 -m unittest -v   (simulated GPU, never touches Colab)"""
 import sys, subprocess, http.client, json, os, tempfile, threading, time, unittest
 from farm.jobs import BadRequest, Farm, clean_changes, clean_settings, output_total, test_frames as spread
+from farm.blender_job import anchor, jumps
 from farm.server import make_server
 from farm.worker import Simulator, WorkerError
 
@@ -34,6 +35,45 @@ class Queue(Base):
         self.assertEqual(j["frames_done"], 12); self.assertEqual(self.f.missing(j), [])
         self.assertGreater(os.path.getsize(os.path.join(self.f.out(j), "video.mp4")), 1000)
         self.assertEqual((j["width"], j["height"]), (1920, 1080))
+
+    def test_half_job_interpolates_and_never_passes_that_off_as_a_render(self):
+        j = self.add(half=True); self.done(j)
+        self.assertEqual(sorted(j["generated"]), [2, 4, 6, 8, 10])          # the last frame of an even range is rendered
+        self.assertEqual(self.f.missing(j), []); self.assertTrue(j["video"])
+        self.assertIn(["Render half, interpolate", "Off", "On"], j["diff"])
+        real = {n: os.stat(self.f.frame(j, n)).st_mtime_ns for n in (1, 3, 5, 7, 9, 11, 12)}
+        k = self.add(); self.done(k)
+        self.assertEqual(k["reused"], 7)                                    # only the rendered ones
+        self.assertNotIn("generated", k)
+        self.assertEqual(real, {n: os.stat(self.f.frame(j, n)).st_mtime_ns for n in real})
+
+    def test_turning_half_off_on_a_waiting_job_keeps_its_renders(self):
+        self.f.set_queue(False)
+        j = self.add(half=True); folder = self.f.out(j); os.makedirs(folder)
+        for n in (1, 2, 3):
+            with open(self.f.frame(j, n), "w") as f: f.write("x")
+        j["generated"] = [2]
+        self.f.act(j["id"], "update", {"settings": {**SET, "half": False}})
+        self.assertEqual((self.f.out(j), sorted(os.listdir(folder))), (folder, ["00001.png", "00003.png"]))
+        self.assertNotIn("generated", j)
+
+    def test_a_camera_jump_made_with_keyframes_is_not_blended(self):
+        at = lambda x, lens=50: ((x, 0, 0), (0, 0, 1, 0, 1, 0), (lens, 0))
+        self.assertFalse(jumps(at(0), at(1), at(2)))                # a steady move
+        self.assertFalse(jumps(at(0), at(0), at(0)))
+        self.assertTrue(jumps(at(0), at(0), at(5)))                 # jumps after the middle frame
+        self.assertTrue(jumps(at(0), at(5), at(5)))                 # jumps before it
+        self.assertTrue(jumps(at(0), at(0, 85), at(0, 85)))         # a lens cut
+
+    def test_half_only_changes_full_renders(self):
+        j = self.add("test", half=True); self.done(j)
+        self.assertNotIn("generated", j)
+        self.assertAlmostEqual(j["estimate"]["seconds"], j["sec_per_frame"] * 7, delta=1)
+
+    def test_which_frames_are_rendered(self):
+        shot = lambda n: "A" if n < 6 else "B"                              # a cut between frames 5 and 6
+        self.assertEqual([n for n in range(1, 11) if anchor(n, 10, shot)], [1, 3, 5, 6, 7, 9, 10])
+        self.assertEqual([n for n in range(1, 8) if anchor(n, 7, lambda n: None)], [1, 3, 5, 7])
 
     def test_single_frame_job(self):
         self.f.add_job({"file_id": "f1", "name": "A", "kind": "frame", "frame": SET.get("frame_start", 1) + 2, "settings": SET}); j = self.f.jobs[-1]

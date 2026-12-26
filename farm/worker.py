@@ -1,6 +1,8 @@
 """Where frames come from. The Colab worker (colab.py) has the same methods as this simulator."""
 import os, struct, time, zlib
 
+from .blender_job import anchor
+
 
 class WorkerError(Exception):
     """A plain sentence the user can act on."""
@@ -32,6 +34,8 @@ class Simulator:
         self.units, self.rate, self.t = 781.8, 0.0, time.time()
 
     def say(self, step): pass            # the farm listens here
+    def mark(self, job, n): pass         # frame n was made between two rendered ones
+    def warn(self, job, text): pass
 
     def account(self):
         now = time.time(); self.units -= self.rate * (now - self.t) / 3600; self.t = now
@@ -47,8 +51,11 @@ class Simulator:
     def render(self, job, blend, todo, out, stop):
         """Yield each frame number once its complete PNG is in `out`. May yield None while waiting."""
         self.say(3)
-        for n in todo:
-            if stop.wait(self.frame_seconds): return
+        half, total = job["kind"] == "full" and job["settings"].get("half"), job["output_total"]
+        made = [n for n in todo if half and not anchor(n, total, lambda m: None)]
+        for n in [n for n in todo if n not in made] + made:
+            if stop.wait(self.frame_seconds / (10 if n in made else 1)): return
+            if n in made: self.mark(job, n)
             part = os.path.join(out, f"{n:05d}.part")
             with open(part, "wb") as f: f.write(fake_png(n, job["output_total"]))
             os.replace(part, os.path.join(out, f"{n:05d}.png"))

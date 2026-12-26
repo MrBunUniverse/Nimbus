@@ -56,7 +56,7 @@ def clean_settings(s, scene, controls=()):
     if engine not in ("CYCLES", "EEVEE", "WORKBENCH"): raise BadRequest("Choose Cycles, EEVEE or Workbench.")
     return {"engine": engine, "preview": s.get("preview") is True, "gpu": s["gpu"], "height": h, "samples": _int(s.get("samples"), 1, 65536, "Samples", True),
             "fps": _int(s.get("fps"), 1, 240, "FPS", True), "frame_start": a, "frame_end": z,
-            "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False}
+            "changes": clean_changes(s.get("changes"), controls), "video": s.get("video") is not False, "half": s.get("half") is True}
 
 
 def differences(s, scene, controls):
@@ -70,6 +70,7 @@ def differences(s, scene, controls):
     out += [[label, scene[k], s[k]] for k, label in (("samples", "Samples"), ("fps", "FPS"), ("frame_start", "First frame"), ("frame_end", "Last frame")) if s[k] is not None and s[k] != scene[k]]
     if s.get("preview"): out.append(["Early preview", "Off", "On"])
     if not s["video"]: out.append(["Make video", "On", "Off"])
+    if s.get("half"): out.append(["Render half, interpolate", "Off", "On"])
     def say(d, v):
         if d["type"] == "bool": return "On" if v else "Off"
         if d["type"] == "enum": return next((o.get("label", v) for o in d["options"] if o["value"] == v), v)
@@ -84,6 +85,11 @@ def differences(s, scene, controls):
 def output_total(s, scene):
     """Other fps keeps the video length, so the number of frames changes."""
     return max(1, round((s["frame_end"] - s["frame_start"] + 1) * (s["fps"] or scene["fps"]) / scene["fps"]))
+
+
+def rendered(s, total):
+    """About how many of a full job's frames Blender renders."""
+    return total // 2 + 1 if s.get("half") else total
 
 
 def test_frames(total):
@@ -105,7 +111,7 @@ class Farm:
         self.gpu = {"state": "off", "type": None, "since": None, "note": ""}
         self.idle_since = None
         self.removed = {}                   # job id -> (place, job), for Undo
-        self.worker.say = self._say
+        self.worker.say, self.worker.mark, self.worker.warn = self._say, self._mark, self._warn
         self.retry_at = 0                   # no new GPU before this time
         self.checked = 0; self.units_at = time.time()
         self.account = {"connected": False, "units": None, "rate": 0, "other_sessions": 0}
@@ -119,6 +125,7 @@ class Farm:
         for j in self.jobs:
             j["settings"].setdefault("engine", "CYCLES")
             j["settings"].setdefault("preview", False)
+            j["settings"].setdefault("half", False)
             if j["status"] in ACTIVE:       # the app closed mid-job: never start paid work again by itself
                 j.update(status="queued", note="Interrupted. Resume the queue to continue."); self.running = False
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -145,7 +152,7 @@ class Farm:
     def _reuse(self, j):
         """Copy the frames an earlier job of this file already rendered with the same picture settings."""
         if j["kind"] == "test": return      # a test is there to time the render
-        look = lambda x: (x["file_id"], x["width"], x["height"], x["base_fps"], {k: v for k, v in x["settings"].items() if k not in ("gpu", "video", "preview", "frame_start", "frame_end")})
+        look = lambda x: (x["file_id"], x["width"], x["height"], x["base_fps"], {k: v for k, v in x["settings"].items() if k not in ("gpu", "video", "preview", "half", "frame_start", "frame_end")})
         a, z, fps = j["settings"]["frame_start"], j["settings"]["frame_end"], j["settings"]["fps"]
         step = j["base_fps"] / fps if fps else 1        # scene frames between two output frames
         with self.cv: others = [k for k in self.jobs if k is not j and look(k) == look(j)]
@@ -156,6 +163,7 @@ class Farm:
             for k in others:
                 m = (t - k["settings"]["frame_start"]) / step + 1
                 if abs(m - round(m)) > 1e-6 or m < 1 or t > k["settings"]["frame_end"] + 1e-6 or not os.path.isfile(self.frame(k, round(m))): continue
+                if round(m) in k.get("generated", ()): continue      # never pass an in-between off as a render
                 part = self.frame(j, n) + ".part"
                 shutil.copyfile(self.frame(k, round(m)), part); os.replace(part, self.frame(j, n))
                 got.append(n); break
@@ -174,10 +182,13 @@ class Farm:
             jobs = []
             for j in self.jobs:
                 v = {k: x for k, x in j.items() if k not in ("folder", "last", "base_fps", "resumed")}
+                v["generated"] = len(j.get("generated", ()))
                 v["output_dir"] = self.out(j)
                 v["latest"] = f"/api/jobs/{j['id']}/frames/{j['last']}.png" if j["last"] else None
                 v["video"] = f"/api/jobs/{j['id']}/video" if j["video"] else None
-                left = j["frames_total"] - j["frames_done"]; spf = j["sec_per_frame"]; rate = RATE[j["settings"]["gpu"]]
+                left = j["frames_total"] - j["frames_done"]
+                if j["kind"] == "full" and j["settings"]["half"]: left = max(0, rendered(j["settings"], j["frames_total"]) - (j["frames_done"] - v["generated"]))
+                spf = j["sec_per_frame"]; rate = RATE[j["settings"]["gpu"]]
                 v["eta_s"] = round(left * spf) if spf and j["status"] in ("rendering", "queued") else None
                 v["units_left_est"] = round(v["eta_s"] * rate / 3600, 2) if v["eta_s"] is not None and rate else None
                 v["units_used"] = round(j["units_used"], 2)
@@ -270,7 +281,7 @@ class Farm:
                 else: raise BadRequest("This job is not running.")
             elif action == "retry":
                 if st not in ("failed", "cancelled"): raise BadRequest("Only a failed or cancelled job can be retried.")
-                j.update(status="queued", error=None, note="", finished=None)
+                j.update(status="queued", error=None, note="", finished=None); j.pop("warning", None)
                 self.jobs.remove(j); self.jobs.append(j)
             elif action == "full":
                 if j["kind"] != "test" or st != "done": raise BadRequest("Finish the test first.")
@@ -290,10 +301,14 @@ class Farm:
                 if st != "queued": raise BadRequest("This job has already started, so it cannot be changed.")
                 f = self.files.get(j["file_id"])
                 if not f: raise BadRequest("Add the Blender file again.")
-                new = self._plan(f, j["kind"], d.get("settings"), j.get("frame")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview")}
+                new = self._plan(f, j["kind"], d.get("settings"), j.get("frame")); look = lambda s: {k: v for k, v in s.items() if k not in ("gpu", "video", "preview", "half")}
                 if look(new["settings"]) != look(j["settings"]):      # never mix frames with different settings in one folder
-                    j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"]))
+                    j.update(frames_done=0, last=None, folder=self._folder(j["name"], j["kind"])); j.pop("generated", None)
                 if look(new["settings"]) != look(j["settings"]) or new["settings"]["gpu"] != j["settings"]["gpu"]: j.update(sec_per_frame=None)
+                if not new["settings"]["half"] and j.get("generated"):      # keep the renders, drop only what was made between them
+                    for n in j.pop("generated"):
+                        if os.path.isfile(self.frame(j, n)): os.remove(self.frame(j, n))
+                    j.update(frames_done=0, last=None)
                 j.update(new, note="", wait=False); self.retry_at = 0
             elif action == "reveal":
                 if not os.path.isdir(self.out(j)): raise BadRequest("This job has no files yet.")
@@ -351,6 +366,14 @@ class Farm:
         self.checked = time.time()
         try: self.account = self.worker.account(); self.units_at = self.checked
         except Exception: self.account = {**self.account, "connected": False}
+
+    def _mark(self, j, n):
+        """Saved before the file appears, so a restart cannot take an in-between for a render."""
+        with self.cv:
+            if n not in j.setdefault("generated", []): j["generated"].append(n); self.save()
+
+    def _warn(self, j, text):
+        with self.cv: j["warning"] = text.strip()[:300]; self.save()
 
     def _say(self, step):
         """The worker reached a step of getting ready: 0 GPU, 1 Blender, 2 upload, 3 scene."""
@@ -456,13 +479,15 @@ class Farm:
             for n in self.worker.render(j, self.blend(j["file_id"]), todo, self.out(j), self.stop):
                 if n is None: self._watch_limits(); continue
                 now = time.time(); made = os.path.getmtime(self.frame(j, n))      # frames can arrive together, so use when each was rendered
-                if not first: times = (times + [max(0, made - t)])[-30:]   # the first frame also loads the scene
-                first = False; t = made
+                between = n in j.get("generated", ())       # far quicker, so it says nothing about rendering
+                if not between:
+                    if not first: times = (times + [max(0, made - t)])[-30:]   # the first frame also loads the scene
+                    first = False; t = made
                 with self.cv:
                     if j["status"] == "preparing": self._learn(j["marks"])
                     if times: j["sec_per_frame"] = round(sum(times) / len(times), 2)
                     j["units_used"] += (RATE[want] or 0) * (now - tick) / 3600; tick = now
-                    j.update(status="rendering", frames_done=j["frames_done"] + 1, last=n, note=f"Rendering frame {n}")
+                    j.update(status="rendering", frames_done=j["frames_done"] + 1, last=n, note=f"{'Making in-between' if between else 'Rendering'} frame {n}")
                     self.save()
                 self._watch_limits()
             with self.cv: j["units_used"] += (RATE[want] or 0) * (time.time() - tick) / 3600
@@ -473,7 +498,9 @@ class Farm:
         if self.gpu["state"] == "busy": self._set_gpu("ready")
         if j["kind"] == "test":
             spf = j["sec_per_frame"]; rate = RATE[want]
-            if spf: j["estimate"] = {"seconds": round(spf * j["output_total"]), "units": round(spf * j["output_total"] * rate / 3600, 1) if rate else None}
+            if spf:
+                seconds = spf * rendered(j["settings"], j["output_total"])
+                j["estimate"] = {"seconds": round(seconds), "units": round(seconds * rate / 3600, 1) if rate else None}
         elif j["kind"] == "full" and j["settings"]["video"]:
             self._video(j)
             if not j["video"] and self._stopped(j): return
