@@ -1,5 +1,5 @@
 """python3 -m unittest -v   (simulated GPU, never touches Colab)"""
-import http.client, json, os, tempfile, threading, time, unittest
+import sys, subprocess, http.client, json, os, tempfile, threading, time, unittest
 from farm.jobs import BadRequest, Farm, clean_changes, clean_settings, output_total, test_frames as spread
 from farm.server import make_server
 from farm.worker import Simulator, WorkerError
@@ -168,7 +168,12 @@ class Http(Base):
             return {"scene": SCENE, "warnings": [], "controls": CTL}
         def previewer(blend, spec):
             self.previewed = spec; return "data:image/png;base64,AA=="
-        self.s = make_server(self.f, 0, reader, previewer); threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        def builder(blend, spec, out):
+            self.built = spec
+            for n in (spec["frame"], spec["frame"] + 1):
+                with open(os.path.join(out, f"{n}.jpg"), "wb") as f: f.write(b"jpg")
+            return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.s = make_server(self.f, 0, reader, previewer, builder); threading.Thread(target=self.s.serve_forever, daemon=True).start()
     def tearDown(self): self.s.shutdown(); self.s.server_close(); super().tearDown()
     def call(self, m, p, body=None, **h):
         c = http.client.HTTPConnection("127.0.0.1", self.s.server_port, timeout=10)
@@ -193,6 +198,15 @@ class Http(Base):
         self.assertNotIn("cycles/denoiser", got["changes"])
         for bad in ({"frame": -1}, {"frame": "1"}, {"file_id": "zz"}, {"file_id": []}, {"settings": {**SET, "changes": {"no/such": 1}}}):
             self.assertEqual(self.call("POST", "/api/preview", {**body, **bad})[0].status, 400, bad)
+    def test_build_preview_serves_frames_and_cancels(self):
+        self.assertEqual(json.loads(self.call("GET", "/api/build")[1]), {})
+        r, b = self.call("POST", "/api/build", {"file_id": "f1", "settings": SET}); self.assertEqual(r.status, 200, b); s = json.loads(b)
+        self.assertEqual((s["first"], s["done"], s["running"]), (self.built["frame"], 2, True))
+        self.assertEqual((self.built["engine"], self.built["height"], self.built["last"]), ("WORKBENCH", 360, s["last"]))
+        r, b = self.call("GET", f"/api/build/{s['id']}/{s['first']}.jpg"); self.assertEqual((b, r.getheader("Cache-Control")), (b"jpg", "max-age=86400"))
+        s = json.loads(self.call("POST", "/api/build/cancel", {})[1]); self.assertEqual((s["running"], s["error"], s["done"]), (False, None, 2))
+        self.assertEqual(self.call("POST", "/api/build", {"file_id": "zz", "settings": SET})[0].status, 400)
+        self.assertEqual(self.f.jobs, [])
     def test_rejects(self):
         self.assertEqual(self.call("POST", "/api/files?name=a.blend", b"nope")[0].status, 400)
         self.assertEqual([x for x in os.listdir(os.path.join(self.dir.name, "files")) if x.endswith(".blend")], [])

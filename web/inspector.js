@@ -345,10 +345,12 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
   $('#playhead').oninput = () => {
     frameNo.value = at()
     canRender(at())
+    scrub()
   }
   frameNo.onchange = () => {
     timeline()
     frameNo.value = at()
+    scrub()
   }
   for (const [handle, box, id] of [['inHandle', 'inFrame', 'frame_start'], ['outHandle', 'outFrame', 'frame_end']]) {
     $('#' + handle).oninput = (e) => {
@@ -367,12 +369,14 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
 
   let shot = 0 // only the newest preview may show
   function closePreview() {
+    stop()
     shot++
     $('#viewport').hidden = true
     $('#previewFrame').disabled = false
   }
   $('#previewClose').onclick = closePreview
   $('#previewFrame').onclick = async () => {
+    stop()
     const token = ++shot,
       frame = at(),
       image = $('#previewImage')
@@ -400,6 +404,91 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       closePreview()
       error(e.message || 'Could not render the preview. Check the local server.')
     }
+  }
+  // The built preview: one small picture per frame, so the playhead can scrub it and Play can loop it
+  let built = null, // the server's last answer
+    builtWith = null, // the settings it was built with, if this page started it
+    showFirst = false,
+    fetched = 0,
+    playing = 0,
+    polling = 0
+  const look = () => JSON.stringify({ ...settings(), frame_start: 0, frame_end: 0 }) // In and Out do not change a picture
+  const mine = () => built && file && built.file_id === file.file_id
+  const ready = (n) => mine() && n >= built.first && n < built.first + built.done
+  const picture = (n) => '/api/build/' + built.id + '/' + n + '.jpg'
+  function show(n) {
+    shot++ // a single preview still on its way must not replace this
+    const image = $('#previewImage')
+    $('#viewport').hidden = image.hidden = false
+    $('#previewWait').hidden = true
+    $('#previewFrame').disabled = false
+    image.src = picture(n)
+    $('#viewportTitle').textContent = 'Frame ' + n + ' · Workbench preview' + (builtWith && builtWith !== look() ? ' · settings changed, build again' : '')
+  }
+  function scrub() {
+    stop()
+    if (ready(at())) show(at())
+  }
+  function stop() {
+    clearInterval(playing)
+    playing = 0
+    $('#play').textContent = 'Play'
+  }
+  $('#play').onclick = () => {
+    if (playing) return stop()
+    const fps = file.scene.fps,
+      [a, z] = range().map(Number),
+      first = Math.max(a, built.first),
+      last = () => Math.min(z, built.first + built.done - 1)
+    if (last() < first) return toast('The preview has not reached the In frame yet.')
+    const from = at() >= first && at() < last() ? at() : first,
+      since = performance.now()
+    // by the clock, so a slow picture skips frames instead of slowing the motion
+    playing = setInterval(() => {
+      const n = first + ((from - first + Math.floor(((performance.now() - since) / 1000) * fps)) % (last() - first + 1))
+      $('#playhead').value = frameNo.value = n
+      canRender(n)
+      show(n)
+    }, 1000 / fps)
+    $('#play').textContent = 'Pause'
+  }
+  function paint() {
+    const running = mine() && built.running
+    $('#build').textContent = running ? 'Cancel ' + built.done + '/' + (built.last - built.first + 1) : 'Build preview'
+    $('#play').hidden = !(mine() && built.done)
+  }
+  function took(data) {
+    const before = built
+    built = data.id ? data : null
+    if (before?.id !== built?.id) fetched = 0
+    // fetch each new frame once, so scrubbing never waits
+    for (; mine() && fetched < built.done; fetched++) new Image().src = picture(built.first + fetched)
+    if (showFirst && ready(built.first)) {
+      showFirst = false
+      show(ready(at()) ? at() : built.first)
+    }
+    paint()
+    clearTimeout(polling)
+    if (built?.running) polling = setTimeout(() => ask('/api/build'), 500)
+    else if (built?.error && before?.running) error(built.error)
+  }
+  async function ask(url, body) {
+    try {
+      const response = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const data = await response.json()
+      if (!response.ok) throw Error(data.error)
+      took(data)
+    } catch (e) {
+      showFirst = false
+      error(e.message || 'Could not build the preview. Check the local server.')
+    }
+  }
+  $('#build').onclick = () => {
+    if (mine() && built.running) return ask('/api/build/cancel', {})
+    closePreview()
+    builtWith = look()
+    showFirst = true
+    ask('/api/build', { file_id: file.file_id, settings: settings() })
   }
   function update(r, value, render = true) {
     r.value = value
@@ -626,6 +715,9 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     $('#groups').replaceChildren(fragment)
     closePreview()
     frameNo.value = ''
+    fetched = 0
+    builtWith = null
+    ask('/api/build') // one built before a reload, or for the file that was open before
     refresh()
     keep()
     $('#offer').hidden = true

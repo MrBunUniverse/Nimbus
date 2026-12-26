@@ -70,6 +70,10 @@ null in height/samples/fps = as saved in the .blend. `changes` holds only the co
 | `POST /api/jobs/{id}/reveal` | shows the output folder in Finder |
 | `POST /api/queue` | `{"running": false}` pauses after the current job |
 | `POST /api/gpu/stop` | stops the GPU now, active job goes back to queued |
+| `POST /api/build` | `{"file_id": "…", "settings": {…}}` starts a Workbench preview of the whole file, at most 360p and 10,000 frames, replacing any earlier one |
+| `GET /api/build` | `{"id", "file_id", "first", "last", "done", "running", "error"}`, or `{}` |
+| `GET /api/build/<id>/<frame>.jpg` | One built frame; frames `first` to `first + done - 1` are ready |
+| `POST /api/build/cancel` | Stops the build and keeps the frames already made |
 | `POST /api/preview` | `{"file_id": "…", "frame": 12, "settings": {…}}` returns `{"image": "data:image/png;base64,…"}`: one Workbench frame rendered on this Mac, at most 720p |
 | `POST /api/prefs` | `{"reserve_units": 5, "idle_minutes": 5}` |
 | `GET /api/jobs/{id}/frames/{n}.png` | one frame |

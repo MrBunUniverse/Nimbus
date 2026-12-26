@@ -3,7 +3,7 @@ import json, mimetypes, os, re, secrets, shutil, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .jobs import BadRequest, Farm
-from .preview import render_preview
+from .preview import render_preview, start_build
 from .scene import read_scene
 
 WEB = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "web"))
@@ -11,8 +11,25 @@ MAX_UPLOAD = 8 * 1024**3
 CSP = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 
-def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_preview):
-    reading = threading.Lock()              # one Blender at a time
+def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_preview, builder=start_build):
+    reading = threading.Lock()              # one Blender at a time, except a build, which would block uploads for minutes
+    built = os.path.join(farm.data, "preview"); shutil.rmtree(built, ignore_errors=True)
+    build = {}                              # the one preview build: id, file_id, first, last, proc, cancelled
+    building = threading.RLock()
+
+    def stop_build():
+        with building:
+            if build and build["proc"].poll() is None:
+                build["proc"].kill(); build["proc"].wait(); build["cancelled"] = True
+
+    def build_status():
+        with building:
+            if not build: return {}
+            running = build["proc"].poll() is None
+            done = sum(n[:-4].isdigit() for n in os.listdir(os.path.join(built, build["id"])) if n.endswith(".jpg"))
+            failed = not running and not build["cancelled"] and done < build["last"] - build["first"] + 1
+            return {**{k: build[k] for k in ("id", "file_id", "first", "last")}, "done": done, "running": running,
+                    "error": "Blender could not build the whole preview." if failed else None}
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -30,11 +47,11 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
             if code >= 400: self.close_connection = True    # the body may not have been read
             self.head(code, "application/json", len(b)); self.wfile.write(b)
 
-        def file(self, path, ctype=None):
+        def file(self, path, ctype=None, **headers):
             try: f = open(path, "rb")
             except (FileNotFoundError, IsADirectoryError): return self.send({"error": "Not found."}, 404)
             with f:
-                size = os.fstat(f.fileno()).st_size; a, b, code, extra = 0, size - 1, 200, {"Accept_Ranges": "bytes"}
+                size = os.fstat(f.fileno()).st_size; a, b, code, extra = 0, size - 1, 200, {"Accept_Ranges": "bytes", **headers}
                 m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
                 if m and any(m.groups()):
                     if m[1]: a = int(m[1]); b = min(int(m[2]), b) if m[2] else b
@@ -57,6 +74,10 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             try:
                 if path == "/api/state": return self.send(farm.state())
+                if path == "/api/build": return self.send(build_status())
+                if m := re.fullmatch(r"/api/build/([0-9a-f]+)/(\d{1,7})\.jpg", path):
+                    # a new build gets a new id, so a frame never changes and the browser may keep it
+                    return self.file(os.path.join(built, m[1], m[2] + ".jpg"), Cache_Control="max-age=86400")
                 if m := re.fullmatch(r"/api/files/([0-9a-f]+)", path): return self.send(farm.file(m[1]))
                 if m := re.fullmatch(r"/api/jobs/([0-9a-f]+)/(?:frames/(\d{1,5})\.png|(video))", path):
                     with farm.cv: j = farm.job(m[1]); p = os.path.join(farm.out(j), "video.mp4") if m[3] else farm.frame(j, int(m[2]))
@@ -77,6 +98,8 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
                 d = json.loads(self.rfile.read(size) or b"{}")
                 if not isinstance(d, dict): raise BadRequest("That request is not valid.")
                 if u.path == "/api/preview": return self.preview(d)
+                if u.path == "/api/build": return self.build(d)
+                if u.path == "/api/build/cancel": stop_build(); return self.send(build_status())
                 if u.path == "/api/jobs": farm.add_job(d)
                 elif u.path == "/api/queue": farm.set_queue(d.get("running"))
                 elif u.path == "/api/gpu/stop": farm.stop_gpu()
@@ -96,6 +119,16 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
             except ValueError as e: raise BadRequest(str(e))
             finally: reading.release()
             self.send({"image": image})
+
+        def build(self, d):
+            spec = farm.build_spec(d)
+            with building:
+                stop_build(); build.clear(); shutil.rmtree(built, ignore_errors=True)
+                bid = secrets.token_hex(6); out = os.path.join(built, bid); os.makedirs(out)
+                try: proc = builder(farm.blend(d["file_id"]), spec, out)
+                except ValueError as e: raise BadRequest(str(e))
+                build.update(id=bid, file_id=d["file_id"], first=spec["frame"], last=spec["last"], proc=proc, cancelled=False)
+                self.send(build_status())
 
         def upload(self, size, name):
             name = os.path.basename(name.replace("\\", "/"))[:120]
@@ -118,5 +151,7 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
             finally:
                 if not ok and os.path.exists(path): os.remove(path)
 
-    class Server(ThreadingHTTPServer): request_queue_size = 128     # the default 5 drops connections when a page loads many frames
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 128     # the default 5 drops connections when a page loads many frames
+        def server_close(self): stop_build(); super().server_close()
     return Server(("127.0.0.1", port), H)
