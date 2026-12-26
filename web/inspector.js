@@ -125,9 +125,9 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
     name // of the job these settings came from
   // There is nothing to show until a file is loaded
   function display(open, remember = true) {
-    $('#toggle').hidden = !file
-    open &&= !!file
-    if (remember && wide.matches) save('open', open)
+    open &&= !!file || remember // without a file it opens only on request, for Preferences
+    panel.classList.toggle('nofile', !file)
+    if (remember && file && wide.matches) save('open', open)
     if (!open) panel.close()
     else if (!panel.open) {
       panel.show()
@@ -138,6 +138,7 @@ export function createInspector({ error, gpus, submit, save: store, toast, chang
       $('#library').hidden = true
       $('#libraryToggle').setAttribute('aria-expanded', false)
     }
+    if (open && !file && !$('#prefs').open) $('#preferences').click()
   }
   $('#toggle').onclick = () => display(!panel.open)
   $('#fold').onclick = () => {

@@ -66,7 +66,7 @@ function dock(panel) {
 }
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || $('#menu:popover-open, #changed:popover-open')) return
-  const panel = $('#error[open]') || $('#tools dialog[open]:not(#upload)') || $('#upload[open]')
+  const panel = $('#error[open]') || $('#prefs[open]') || $('#tools dialog[open]:not(#upload)') || $('#upload[open]')
   if (panel?.id === 'upload') $('#abort').click()
   else panel?.close()
 })
@@ -801,10 +801,14 @@ function update(data) {
 }
 const prefs = $('#prefs form')
 $('#preferences').onclick = () => {
+  const box = $('#prefs')
+  if (box.open) return box.close()
   if (!state) return error('Waiting for the local server.')
   for (const input of prefs.querySelectorAll('input')) input.value = state.prefs[input.name]
-  dock($('#prefs'))
+  box.show()
+  $('#preferences').setAttribute('aria-expanded', true)
 }
+$('#prefs').onclose = () => $('#preferences').setAttribute('aria-expanded', false)
 prefs.onsubmit = (e) => {
   e.preventDefault()
   post(
