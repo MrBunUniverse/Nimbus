@@ -64,6 +64,14 @@ h1 svg { width: 28px; height: 28px; padding: 5px; border-radius: 8px; background
 #account { font-size: 12px; gap: 12px; }
 #balance { padding-left: 12px; }
 #stop { color: var(--red); }
+@media (min-width: 900px) {
+  .bar { min-height: 68px; padding: 0 18px; gap: 10px; }
+  h1 { font-size: 18px; }
+  h1 svg { width: 34px; height: 34px; padding: 6px; }
+  .bar button, #toggle { min-height: 40px; padding-inline: 12px; font-size: 14px; }
+  .bar button svg { width: 19px; height: 19px; }
+  #account { font-size: 14px; gap: 16px; }
+}
 
 /* window */
 #workspace { display: flex; flex: 1; min-height: 0; }
