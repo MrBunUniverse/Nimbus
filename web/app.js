@@ -41,6 +41,40 @@ function restoreLibrary() {
 }
 restoreLibrary()
 compact.onchange = restoreLibrary
+// Side panels: drag the edge or use the arrow keys, double-click to reset. Never more than a third of the window
+for (const grip of document.querySelectorAll('.grip')) {
+  const id = grip.dataset.panel,
+    left = id === 'library',
+    panel = $('#' + id),
+    key = 'farm:width:' + id
+  const size = (width) => {
+    if (width) document.documentElement.style.setProperty('--' + id + '-w', `min(${Math.max(left ? 200 : 300, Math.round(width))}px, 35vw)`)
+    else document.documentElement.style.removeProperty('--' + id + '-w')
+  }
+  const keep = (width) => {
+    size(width)
+    try { width ? localStorage.setItem(key, panel.offsetWidth) : localStorage.removeItem(key) } catch {}
+  }
+  try { size(Number(localStorage.getItem(key))) } catch {}
+  grip.onpointerdown = (e) => {
+    e.preventDefault()
+    grip.setPointerCapture(e.pointerId)
+    const from = e.clientX,
+      width = panel.offsetWidth
+    grip.onpointermove = (e) => size(width + (left ? 1 : -1) * (e.clientX - from))
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = null
+      if (panel.offsetWidth !== width) keep(panel.offsetWidth)
+    }
+  }
+  grip.ondblclick = () => keep(0)
+  grip.onkeydown = (e) => {
+    const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    keep(panel.offsetWidth + (left ? step : -step))
+  }
+}
 $('#libraryToggle').onclick = () => {
   const open = $('#library').hidden
   if (compact.matches && open) inspector.hide()

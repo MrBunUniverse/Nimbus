@@ -233,6 +233,13 @@ main:has(#viewport:not([hidden])) > :is(#feature, #empty, #monitor) { display: n
 .transport button { padding: 0 12px; background: var(--fill); }
 .shoot { display: flex; gap: 8px; margin-left: auto; }
 
+/* drag to resize a side panel: no width of its own, with a wider area to grab */
+.grip { flex: 0 0 0; position: relative; z-index: 4; cursor: col-resize; touch-action: none; }
+.grip::before { content: ''; position: absolute; inset: 0 -4px; }
+.grip:hover::before, .grip:active::before, .grip:focus-visible::before { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; }
+.grip:focus-visible { outline: 0; }
+#library[hidden] + .grip, .grip:has(+ #inspector:not([open])) { display: none; }
+@media (max-width: 899px) { .grip { display: none; } }
 @container (max-width: 510px) {
   .viewerHead { align-items: start; }
   #title { font-size: 17px; }
