@@ -21,7 +21,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WEIGHTS = os.path.join(ROOT, "flownet.pkl")
 URL = "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl"
 SHA256 = "6615790efd627772917205db291f51cd392528a157ecbb2ecaeec3bff8eb6de2"
-TOO_DIFFERENT = .2      # mean pixel change between neighbours (0 to 1) that means a cut or flash, not motion
+# mean pixel change between neighbours (0 to 1) above which a frame is rendered, not made. Measured on two real renders:
+# the smeared frames were mostly above it, the good ones below. A lower value renders more.
+TOO_DIFFERENT = .045
 STUCK = 300             # seconds without finishing a step before this gives up and Blender renders the rest
 
 
@@ -154,7 +156,7 @@ def run(root=ROOT):
         os.replace(os.path.join(tmp, "made.part"), os.path.join(tmp, "made.json"))
         os.replace(part, os.path.join(out, f"{n:05d}.png"))
     signal.alarm(0)
-    if refused: print(f"Error: {refused} in-between frame(s) left for Blender: a sharp change, or not a plain colour picture.")
+    if refused: print("Error: The picture changes too fast there to make them.")
 
 
 if __name__ == "__main__": run()
