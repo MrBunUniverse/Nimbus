@@ -70,6 +70,7 @@ null in height/samples/fps = as saved in the .blend. `changes` holds only the co
 | `POST /api/jobs/{id}/reveal` | shows the output folder in Finder |
 | `POST /api/queue` | `{"running": false}` pauses after the current job |
 | `POST /api/gpu/stop` | stops the GPU now, active job goes back to queued |
+| `POST /api/preview` | `{"file_id": "…", "frame": 12, "settings": {…}}` returns `{"image": "data:image/png;base64,…"}`: one Workbench frame rendered on this Mac, at most 720p |
 | `POST /api/prefs` | `{"reserve_units": 5, "idle_minutes": 5}` |
 | `GET /api/jobs/{id}/frames/{n}.png` | one frame |
 | `GET /api/jobs/{id}/video` | the MP4 (supports range requests) |

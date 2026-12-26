@@ -100,6 +100,15 @@
             <button class="close">OK</button>
           </dialog>
         </div>
+        <section id="viewport" hidden aria-label="Frame preview">
+          <div class="viewerHead">
+            <h2 id="viewportTitle"></h2>
+            <button type="button" id="previewClose">Close preview</button>
+          </div>
+          <div class="stage">
+            <span id="previewWait" role="status">Rendering on this Mac…</span><img id="previewImage" hidden alt="Workbench preview of the frame" />
+          </div>
+        </section>
         <section id="empty" hidden>
           <div class="stack">
             <svg><use href="#cube" /></svg>
@@ -139,6 +148,24 @@
           </div>
           <div id="sensors"></div>
           <div id="traffic"></div>
+        </section>
+        <section id="timeline" hidden aria-label="Timeline">
+          <div id="lanes">
+            <input id="inHandle" type="range" step="1" aria-label="In frame handle" />
+            <input id="outHandle" type="range" step="1" aria-label="Out frame handle" />
+            <input id="playhead" type="range" step="1" aria-label="Current frame" />
+          </div>
+          <div class="transport">
+            <label>In <input id="inFrame" type="number" min="0" step="1" inputmode="numeric" /></label>
+            <label>Frame <input id="frameNo" type="number" step="1" inputmode="numeric" /></label>
+            <label>Out <input id="outFrame" type="number" min="0" step="1" inputmode="numeric" /></label>
+            <button type="button" id="setIn" title="Start the render at the current frame">Set in</button>
+            <button type="button" id="setOut" title="End the render at the current frame">Set out</button>
+            <div class="shoot">
+              <button type="button" id="previewFrame" title="Workbench picture from this Mac. Uses no units.">Preview</button>
+              <button type="button" id="single" title="Render this frame on the GPU with the chosen engine">Render frame</button>
+            </div>
+          </div>
         </section>
       </main>
       <input id="file" type="file" accept=".blend" hidden />
@@ -197,10 +224,6 @@
               <span id="changes"></span><button type="button" id="reset">Reset all</button>
             </div>
             <p id="forecast"></p>
-            <div id="one">
-              <label>Frame <input id="frameNo" type="number" step="1" inputmode="numeric"></label
-              ><button value="frame" id="single">Render this frame</button>
-            </div>
             <footer>
               <button class="primary" value="test" id="test">Test 5 frames</button
               ><button value="full" id="full">Render full video</button>

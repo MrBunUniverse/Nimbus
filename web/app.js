@@ -568,6 +568,7 @@ let picked
 function selectJob(id) {
   for (const panel of document.querySelectorAll('#tools dialog[open]:not(#upload)')) panel.close()
   picked = id
+  inspector.closePreview()
   endVideo()
   if (compact.matches) library(false)
   update(state)

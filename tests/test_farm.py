@@ -166,7 +166,9 @@ class Http(Base):
             with open(p, "rb") as f:
                 if f.read(7) != b"BLENDER": raise ValueError("This is not a Blender file.")
             return {"scene": SCENE, "warnings": [], "controls": CTL}
-        self.s = make_server(self.f, 0, reader); threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        def previewer(blend, spec):
+            self.previewed = spec; return "data:image/png;base64,AA=="
+        self.s = make_server(self.f, 0, reader, previewer); threading.Thread(target=self.s.serve_forever, daemon=True).start()
     def tearDown(self): self.s.shutdown(); self.s.server_close(); super().tearDown()
     def call(self, m, p, body=None, **h):
         c = http.client.HTTPConnection("127.0.0.1", self.s.server_port, timeout=10)
@@ -182,6 +184,15 @@ class Http(Base):
         self.assertEqual(self.call("GET", v["latest"])[1][:4], b"\x89PNG")
         r, b = self.call("GET", v["video"], Range="bytes=0-99"); self.assertEqual((r.status, len(b)), (206, 100))
         r, b = self.call("GET", v["video"], Range="bytes=999999999-"); self.assertEqual(r.status, 416)
+    def test_preview_renders_one_workbench_frame_and_queues_nothing(self):
+        body = {"file_id": "f1", "frame": 30, "settings": {**SET, "changes": {"cycles/max_bounces": 8}}}
+        r, b = self.call("POST", "/api/preview", body); self.assertEqual((r.status, json.loads(b)), (200, {"image": "data:image/png;base64,AA=="}))
+        got = self.previewed
+        self.assertEqual((got["engine"], got["frame"], got["width"], got["height"], got["changes"]), ("WORKBENCH", 30, 1280, 720, {"cycles/max_bounces": 8}))
+        self.assertEqual(self.f.jobs, [])
+        self.assertNotIn("cycles/denoiser", got["changes"])
+        for bad in ({"frame": -1}, {"frame": "1"}, {"file_id": "zz"}, {"file_id": []}, {"settings": {**SET, "changes": {"no/such": 1}}}):
+            self.assertEqual(self.call("POST", "/api/preview", {**body, **bad})[0].status, 400, bad)
     def test_rejects(self):
         self.assertEqual(self.call("POST", "/api/files?name=a.blend", b"nope")[0].status, 400)
         self.assertEqual([x for x in os.listdir(os.path.join(self.dir.name, "files")) if x.endswith(".blend")], [])

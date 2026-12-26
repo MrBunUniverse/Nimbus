@@ -185,6 +185,19 @@ class Farm:
 
     def blend(self, fid): return os.path.join(self.data, "files", fid + ".blend")
 
+    def preview_spec(self, d):
+        """What a preview of one frame renders: the sidebar's settings, in Workbench, at most 720p."""
+        with self.cv:
+            fid = d.get("file_id")
+            if not isinstance(fid, str) or fid not in self.files: raise BadRequest("Add the Blender file again.")
+            f = self.file(fid); scene = f["scene"]
+            if not scene["camera"]: raise BadRequest("This scene has no active camera.")
+            s = clean_settings(d.get("settings"), scene, f["controls"])
+            s["changes"].pop("cycles/denoiser", None)       # OptiX is for the Colab GPU: this Mac's Blender refuses it
+            h = min(s["height"] or scene["height"], 720) // 2 * 2
+            return {**s, "engine": "WORKBENCH", "samples": None, "fps": None, "height": h,
+                    "width": round(h * scene["width"] / scene["height"] / 2) * 2, "frame": _int(d.get("frame"), 0, 1_000_000, "Frame")}
+
     def add_job(self, d):
         with self.cv:
             f = self.files.get(d.get("file_id")) if isinstance(d.get("file_id"), str) else None

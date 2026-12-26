@@ -8,6 +8,8 @@ Cycles denoises on the GPU unless you turn that off. EEVEE and Workbench use hea
 
 During a render, **Colab performance** shows GPU and CPU load, memory and disk use, Blender disk activity, and transfer information. Readings arrive with frame checks, typically every few seconds. A slow transfer can delay the next reading. Upload and download rates are averages for completed file transfers.
 
+With a file loaded, the timeline under the viewer sets the first and last frame to render: drag the blue handles, type a number, or move the playhead and press **Set in** or **Set out**. **Preview** draws the current frame in Workbench with Blender on this Mac, using no units; compositing and the sequencer are left out. **Render frame** renders it on the GPU with the chosen engine; the frame has to be between In and Out. On this Mac, Blender runs in a macOS sandbox that lets it write only to the preview's temporary folder, because a .blend can otherwise write files just by being opened.
+
 The center viewer shows the latest completed image and sample counts when Blender reports them. Toggle **Jobs** to browse the queue and history, and **Settings** to edit the next job. Selecting a previous render keeps your draft intact. Choose **Use these settings** to load its settings. Preferences and render confirmations open inline. For a look before the first final frame, enable **Render → Quality → Early preview** before submitting. Nimbus renders small 1-sample and (above 8 samples) 8-sample drafts. These take extra GPU time. They are separate images, so compositing, transparency, noise and detail can differ from the final PNG. **Cancel and adjust** keeps completed frames and opens the settings for a new job. Pause the queue first if other jobs should wait.
 
 Small batches can travel in the same reply as the frame check. The Colab CLI saves command output in local session history, including draft JPEGs and up to 4 MiB of encoded inline archives per render attempt. Larger batches use normal downloads. Nimbus deletes remote frames only after the Mac acknowledges them during collection.
@@ -22,6 +24,6 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 - Start: `python3 run.py`, then open http://127.0.0.1:8420
 - Tests: `python3 -m unittest discover -s tests` (never touches Colab)
 - Settings check on a real file, no rendering: see the top of `tests/blender_controls.py`
-- Needs: `uv tool install google-colab-cli`, signed in once with `colab usage`, Python 3.12+, Blender in /Applications (reads scene settings, never renders), `ffmpeg` for the MP4
+- Needs: `uv tool install google-colab-cli`, signed in once with `colab usage`, Python 3.12+, Blender in /Applications (reads scene settings and renders Workbench previews), `ffmpeg` for the MP4
 - Settings on the Colab side, no rendering: see the top of `tests/blender_job.py`
 - Jobs and frames are in `data/`. API: `docs/API.md`
