@@ -201,7 +201,7 @@ class Colab:
                     # whatever was not made between two frames is rendered like any other
                     try: why = self._call("_error()")
                     except WorkerError: why = ""
-                    self.warn(job, f"{len(left)} in-between frame(s) were rendered instead. {why}")
+                    self.warn(job, f"{len(left)} in-between frame(s) were rendered instead. {why.removeprefix('Error: ')}")
                     half = started = False; continue
                 yield None
 
