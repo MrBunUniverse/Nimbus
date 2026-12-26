@@ -24,6 +24,8 @@
   --shadow: 0 1px 2px #0000000f, 0 4px 14px #0000000d;
   --pad: clamp(14px, 1.4vw, 20px);
   --r: 10px;
+  --library-w: clamp(216px, 18vw, 264px);
+  --inspector-w: clamp(320px, 25vw, 372px);
 }
 body {
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -66,7 +68,7 @@ h1 svg { width: 28px; height: 28px; padding: 5px; border-radius: 8px; background
 /* window */
 #workspace { display: flex; flex: 1; min-height: 0; }
 #library, main, #inspector { min-width: 0; min-height: 0; height: 100%; overflow: auto; }
-#library { flex: 0 0 clamp(216px, 18vw, 264px); padding: 0 8px; background: var(--side); border-right: 1px solid var(--line); }
+#library { flex: 0 0 var(--library-w); padding: 0 8px; background: var(--side); border-right: 1px solid var(--line); }
 #library h2, .railLabel { font-size: 13px; font-weight: 600; letter-spacing: 0; }
 #historyCount, #total { margin-left: 4px; padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
 #queue, #history { margin: 0; padding: 14px 0; }
@@ -164,7 +166,7 @@ main > * { flex: none; }
 #drop { background: var(--glass); color: var(--accent); }
 
 /* inspector */
-#inspector { flex: 0 0 clamp(320px, 25vw, 372px); overflow: hidden; padding: 0; border-left: 1px solid var(--line); }
+#inspector { flex: 0 0 var(--inspector-w); overflow: hidden; padding: 0; border-left: 1px solid var(--line); }
 .rail { padding-block: 12px 10px; }
 .rail h2 { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; text-wrap: wrap; }
 .railLabel { font-size: 15px; }
@@ -206,10 +208,19 @@ main > * { flex: none; }
   #film { gap: 6px; }
 }
 @media (min-width: 900px) and (max-width: 1080px) {
-  #library { flex-basis: 204px; }
-  #inspector { flex-basis: 304px; }
+  :root { --library-w: 204px; --inspector-w: 304px; }
   .bar { flex-wrap: nowrap; }
   #account { order: initial; width: auto; }
+}
+/* side panels slide. A closed one stays laid out off the edge, so visibility (not display) takes it out of focus order */
+@media (min-width: 900px) {
+  #workspace { overflow: clip; }
+  #library[hidden] { display: block !important; visibility: hidden; margin-left: calc(-1 * var(--library-w)); }
+  #inspector:not([open]) { display: flex; flex-direction: column; visibility: hidden; margin-right: calc(-1 * var(--inspector-w)); }
+  #inspector[open] { animation: none; }
+}
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  #library, #inspector { transition: margin 300ms cubic-bezier(.65, 0, .35, 1), visibility 300ms; }
 }
 /* phone and small tablet: one view at a time, chosen in the toolbar */
 @media (max-width: 899px) {
