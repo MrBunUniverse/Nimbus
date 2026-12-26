@@ -142,6 +142,26 @@ class Farm:
     def missing(self, j):
         have = set(os.listdir(self.out(j))) if os.path.isdir(self.out(j)) else set()
         return [n for n in self.wanted(j) if f"{n:05d}.png" not in have]
+    def _reuse(self, j):
+        """Copy the frames an earlier job of this file already rendered with the same picture settings."""
+        if j["kind"] == "test": return      # a test is there to time the render
+        look = lambda x: (x["file_id"], x["width"], x["height"], x["base_fps"], {k: v for k, v in x["settings"].items() if k not in ("gpu", "video", "preview", "frame_start", "frame_end")})
+        a, z, fps = j["settings"]["frame_start"], j["settings"]["frame_end"], j["settings"]["fps"]
+        step = j["base_fps"] / fps if fps else 1        # scene frames between two output frames
+        with self.cv: others = [k for k in self.jobs if k is not j and look(k) == look(j)]
+        need = self.missing(j); got = []
+        for n in need:
+            t = a + (n - 1) * step
+            if t > z + 1e-6: continue
+            for k in others:
+                m = (t - k["settings"]["frame_start"]) / step + 1
+                if abs(m - round(m)) > 1e-6 or m < 1 or t > k["settings"]["frame_end"] + 1e-6 or not os.path.isfile(self.frame(k, round(m))): continue
+                part = self.frame(j, n) + ".part"
+                shutil.copyfile(self.frame(k, round(m)), part); os.replace(part, self.frame(j, n))
+                got.append(n); break
+        if got:
+            with self.cv: j.update(reused=j.get("reused", 0) + len(got), last=j["last"] or got[-1]); self.save()
+
     def disk_gb(self): return shutil.disk_usage(self.data).free / 1e9
 
     def job(self, jid):
@@ -410,6 +430,7 @@ class Farm:
 
     def _run(self, j):
         want = j["settings"]["gpu"]; os.makedirs(self.out(j), exist_ok=True)
+        self._reuse(j)
         todo = self.missing(j)
         with self.cv: j["frames_done"] = j["frames_total"] - len(todo); self.save()
         if todo:
