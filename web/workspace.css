@@ -151,7 +151,8 @@ main > * { flex: none; }
 #film span { position: absolute; bottom: 3px; left: 4px; padding: 0 5px; border-radius: 4px; background: #000b; color: #fff; font: 12px/1.4 ui-monospace, monospace; }
 #progress, #steps { margin: 12px 0 0; }
 #percent { font-size: 20px; }
-#meter { height: 6px; margin: 8px 0; border-radius: 99px; background: var(--track); }
+#meter { height: 12px; margin: 8px 0; border-radius: 2px; background: var(--fill); mask: repeating-linear-gradient(90deg, #000 0 calc(100% / var(--blocks, 1) - min(2px, 30% / var(--blocks, 1))), #0000 0 calc(100% / var(--blocks, 1))); }
+#meter div { border-radius: 0; }
 #detail { margin-top: 8px; }
 #detail.failed { color: var(--red); }
 #estimate { margin-top: 2px; }

@@ -605,6 +605,7 @@ function feature(j) {
   put('#eta', j.eta_s == null ? '' : time(j.eta_s) + ' left')
   put('#ready', ready(j))
   $('#meter').setAttribute('aria-valuenow', Math.floor(pct))
+  $('#meter').style.setProperty('--blocks', j.frames_total || 1) // one block per frame, thinner the more there are
   $('#meter div').style.width = pct + '%'
   const tab =
     j.status === 'rendering' ? Math.floor(pct) + '%' : j.status === 'done' ? 'Done' : waiting ? 'Waiting' : labels[j.status]
@@ -619,7 +620,7 @@ function feature(j) {
       ((waiting || j.note === 'Stopping' || j.status === 'finishing') && j.note) ||
       [
         fmt(j.units_used) + ' units used',
-        j.reused && fmt(j.reused) + ' frames reused',
+        j.reused && fmt(j.reused) + (j.reused === 1 ? ' frame reused' : ' frames reused'),
         finished(j),
         active && j.units_left_est != null && '≈ ' + fmt(j.units_left_est) + ' more',
       ]
