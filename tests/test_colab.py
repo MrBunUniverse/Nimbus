@@ -35,8 +35,13 @@ made = []
 for n in json.load(open(os.path.join(out, "tmp", "pairs.json"))):
     a, b = (os.path.join(keep, f"{m:05d}.png") for m in (n - 1, n + 1))
     if n == REFUSE or not (os.path.exists(a) and os.path.exists(b)): continue
-    made.append(n); json.dump(made, open(os.path.join(out, "tmp", "made.json"), "w"))
-    shutil.copyfile(a, os.path.join(out, f"{n:05d}.png"))
+    made.append(n)
+    mp = os.path.join(out, "tmp", "made.part")
+    with open(mp, "w") as fh: json.dump(made, fh)
+    os.replace(mp, os.path.join(out, "tmp", "made.json"))
+    fp = os.path.join(out, "tmp", f"{n:05d}.part")
+    shutil.copyfile(a, fp)
+    os.replace(fp, os.path.join(out, f"{n:05d}.png"))
 """
 
 
