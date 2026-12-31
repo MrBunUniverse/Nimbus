@@ -176,6 +176,53 @@ document.addEventListener('fullscreenchange', () => {
   for (const b of document.querySelectorAll('.stage > .full'))
     b.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
 })
+// Loop: the choice is remembered
+function loop(on) {
+  $('video').loop = on
+  $('#loop').setAttribute('aria-pressed', on)
+  try { localStorage.setItem('farm:loop', on ? '1' : '') } catch {}
+}
+try { loop(!!localStorage.getItem('farm:loop')) } catch {}
+$('#loop').onclick = () => loop(!$('video').loop)
+// Pictures zoom where the pointer is: scroll or pinch, drag to move, double-click to reset.
+// The zoom lives on the stage, so it stays while frames change under it
+const zooms = [...document.querySelectorAll('.stage')].map((stage) => {
+  let z = 1, x = 0, y = 0
+  const to = (nz, nx, ny) => {
+    z = Math.max(1, Math.min(8, nz))
+    x = Math.max(stage.clientWidth * (1 - z), Math.min(0, nx))
+    y = Math.max(stage.clientHeight * (1 - z), Math.min(0, ny))
+    stage.classList.toggle('zoomed', z > 1)
+    stage.style.setProperty('--zoom', `translate(${x}px, ${y}px) scale(${z})`)
+  }
+  const picture = (e) => e.target.tagName === 'IMG'
+  stage.addEventListener('wheel', (e) => {
+    if (!picture(e) || (z === 1 && e.deltaY >= 0)) return // not zoomed: scrolling out still scrolls the page
+    e.preventDefault()
+    const box = stage.getBoundingClientRect(),
+      cx = e.clientX - box.left - stage.clientLeft,
+      cy = e.clientY - box.top - stage.clientTop,
+      nz = Math.max(1, Math.min(8, z * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002))))
+    to(nz, cx - ((cx - x) * nz) / z, cy - ((cy - y) * nz) / z)
+  }, { passive: false })
+  stage.addEventListener('pointerdown', (e) => {
+    if (!picture(e) || z === 1) return
+    e.preventDefault()
+    e.target.setPointerCapture(e.pointerId)
+    let px = e.clientX, py = e.clientY
+    const image = e.target
+    image.onpointermove = (m) => {
+      to(z, x + m.clientX - px, y + m.clientY - py)
+      px = m.clientX
+      py = m.clientY
+    }
+    image.onlostpointercapture = () => (image.onpointermove = null)
+  })
+  stage.addEventListener('dblclick', (e) => picture(e) && to(z > 1 ? 1 : 2, -e.offsetX / z, -e.offsetY / z))
+  return () => to(1, 0, 0)
+})
+const unzoom = () => zooms.forEach((reset) => reset())
+document.addEventListener('fullscreenchange', unzoom) // the offsets belong to the old size
 function endVideo() {
   const video = $('video')
   if (video.hidden) return
@@ -563,6 +610,7 @@ function feature(j) {
     endVideo()
     current = signature(j)
     selected = pending = null
+    if (changedJob) unzoom()
     if (changedJob || !j.latest) {
       $('#waiting').hidden = false
       $('#picture').hidden = true
