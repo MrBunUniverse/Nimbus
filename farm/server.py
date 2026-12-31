@@ -130,7 +130,7 @@ def make_server(farm: Farm, port=8420, reader=read_scene, previewer=render_previ
             with building:
                 stop_build(); build.clear()
                 out = os.path.join(built, bid); os.makedirs(out, exist_ok=True)
-                # ponytail: only the latest look is kept, so switching a setting back builds again
+                # Only the latest look is kept, so switching a setting back builds again.
                 for other in os.listdir(built):
                     if other != bid: shutil.rmtree(os.path.join(built, other), ignore_errors=True)
                 proc = None

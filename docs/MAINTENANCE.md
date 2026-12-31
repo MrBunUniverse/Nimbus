@@ -5,7 +5,7 @@ Nimbus has no Python or JavaScript package dependencies on the Mac, so maintenan
 ## Fast Health Checks
 
 ```sh
-python3 check.py            # Offline: unit tests + local tool presence (~5s, free)
+python3 check.py            # Offline: unit tests + local tool presence (~45s, free)
 python3 check.py --online   # Online: verifies pinned URLs + Colab CLI format (no GPU started, free)
 ```
 

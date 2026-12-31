@@ -1,6 +1,6 @@
 # Nimbus API
 
-Local app: Python standard library server on http://127.0.0.1:8420, static page from `web/`. No build step.
+Local app: Python standard library server on http://127.0.0.1:8420, static page from `web/`. No build step. Internal API; may change without notice.
 The page polls `GET /api/state` once a second. Errors are `{"error": "plain sentence"}` with a 4xx/5xx status.
 
 ## GET /api/state
@@ -30,7 +30,7 @@ During rendering, `performance` holds the latest Colab sample. It is empty when 
 ### Job (jobs are in queue order; finished ones stay in the list)
 ```json
 {
-  "id": "a1b2c3", "name": "FibeMini v13", "file": "FibeMini_v13.blend", "file_id": "f1", "kind": "full",
+  "id": "a1b2c3", "name": "Demo scene", "file": "Demo.blend", "file_id": "f1", "kind": "full",
   "status": "rendering", "note": "Rendering frame 412",
   "settings": {"engine": "CYCLES", "gpu": "L4", "height": 1080, "samples": 64, "fps": 24, "frame_start": 1, "frame_end": 1945,
                "changes": {"cycles/max_bounces": 8, "view/look": "Medium Contrast"}, "video": true},
@@ -47,7 +47,7 @@ During rendering, `performance` holds the latest Colab sample. It is empty when 
 `wait` is true while Colab has no free GPU. `step` while `preparing`: 0 getting a GPU, 1 installing Blender, 2 uploading, 3 loading the scene.
 `frame_numbers` lists the 5 output frames of a test, null for full (then they are 1..frames_total).
 `status`: `queued preparing rendering finishing done failed cancelled`.
-`engine` accepts `CYCLES` (default for legacy requests) or `EEVEE`. New scene metadata includes the default `engine`, Cycles `samples` and `eevee_samples`. The job's `samples` applies to the selected engine.
+`engine` accepts `CYCLES` (default for legacy requests), `EEVEE`, or `WORKBENCH`. New scene metadata includes the default `engine`, Cycles `samples` and `eevee_samples`. The job's `samples` applies to the selected engine.
 
 `settings.preview` defaults to false. Enable it to render separate drafts before the first final frame. It does not invalidate existing output.
 
@@ -90,7 +90,7 @@ null in height/samples/fps = as saved in the .blend. `changes` holds only the co
 ```
 
 ### Controls
-Read from the file by Blender, so every .blend has its own list (about 500 for the booth file, most of them per camera and per light).
+Read from the file by Blender, so every .blend has its own list (often hundreds of items for a multi-light scene, most of them per camera and per light).
 ```json
 [{"id": "light-paths", "label": "Light paths", "sections": [
    {"label": "Bounces", "show": null, "items": [
