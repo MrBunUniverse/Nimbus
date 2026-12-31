@@ -8,7 +8,7 @@ Nimbus is made for macOS and has only been tried on an Apple Silicon Mac.
 
 1. Install [Blender](https://www.blender.org/download/) 5.2 in /Applications.
 2. With [Homebrew](https://brew.sh): `brew install python ffmpeg uv`. Building the app also needs Apple's command line tools (`xcode-select --install`).
-3. `uv tool install google-colab-cli`, then sign in once with `colab usage`, using your own Google account.
+3. `uv tool install google-colab-cli` (tested with `v0.8.1`), then sign in once with `colab usage`, using your own Google account.
 4. In this folder, run `./make-app.sh` and open `Nimbus.app`, or run `python3 run.py` and open http://127.0.0.1:8420
 
 **Before you render**
@@ -43,6 +43,7 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 
 - Start: `python3 run.py`, then open http://127.0.0.1:8420
 - Mac app: `./make-app.sh` builds `Nimbus.app`, which starts the server if needed, opens the page and shows render progress in the menu bar. **Drop a .blend on the menu bar icon to start a full render straight away** (it uses units) with the file's engine, frames and resolution, on the GPU you used last. **Show in Dock** in that menu hides or shows the Dock icon. Quitting the app leaves the server and renders running
+- Maintenance & health check: `python3 check.py` (add `--online` to verify pinned URLs and Colab CLI format without starting a GPU). See `docs/MAINTENANCE.md`.
 - Tests: `python3 -m unittest discover -s tests` (never touches Colab)
 - Settings check on a real file, no rendering: see the top of `tests/blender_controls.py`
 - Settings on the Colab side, no rendering: see the top of `tests/blender_job.py`
@@ -50,4 +51,4 @@ Jobs use real Colab compute units. For a try-out without Colab or units: `FARM_S
 
 ## License
 
-[MIT](LICENSE). The bundled font has its own license, in `web/fonts/OFL.txt`.
+[MIT](LICENSE). Scripts that `import bpy` (`farm/blender_job.py`, `farm/scene.py`, `farm/preview.py`) are subject to the GNU GPL when combined with Blender.
