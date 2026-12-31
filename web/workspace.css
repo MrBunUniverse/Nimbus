@@ -1,4 +1,4 @@
-/* Theme and layout, after H3 Studio: neutral greys, one blue accent, green for status, red for cancel and errors.
+/* Theme and layout: neutral greys, one blue accent, green for status, red for cancel and errors.
    Light and dark follow the system; each colour is written once as light-dark(light, dark). */
 :root {
   color-scheme: light dark;

@@ -31,7 +31,7 @@ def start_build(blend, spec, out):
     job = os.path.join(out, "job.json")
     with open(job, "w") as f:
         json.dump(spec, f)
-    # ponytail: no time limit, a long range is legitimate. The person has Cancel.
+    # No time limit: a long range is legitimate, and the user has Cancel.
     return subprocess.Popen([*sandboxed(out), BLENDER, "-b", "--factory-startup", "--disable-autoexec", blend, "--python-exit-code", "1", "-P", __file__, "--", job, out],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

@@ -204,7 +204,9 @@ class Steps(Base):
         now = time.time()
         self.f._learn({"0": now - 100, "1": now - 70, "3": now - 10})     # the upload was skipped
         self.assertEqual(self.f.usual, [30, 60, 30, 10])
-        self.f.save(); self.assertEqual(json.load(open(self.f.path))["usual"], [30, 60, 30, 10])
+        self.f.save()
+        with open(self.f.path) as fh:
+            self.assertEqual(json.load(fh)["usual"], [30, 60, 30, 10])
 
 
 class Reuse(Base):
@@ -213,9 +215,13 @@ class Reuse(Base):
             self.f.add_job({"file_id": "f1", "kind": "full", "settings": {**SET, "video": False, "fps": None, "frame_start": a, "frame_end": z, **k}})
             j = self.f.jobs[-1]; os.makedirs(self.f.out(j)); return j
         old = add(3, 6)
-        for n in self.f.wanted(old): open(self.f.frame(old, n), "w").write(f"scene {n + 2}")
+        for n in self.f.wanted(old):
+            with open(self.f.frame(old, n), "w") as fh:
+                fh.write(f"scene {n + 2}")
         new = add(5, 9); self.f._reuse(new)
-        self.assertEqual((self.f.missing(new), new["reused"], open(self.f.frame(new, 1)).read()), ([3, 4, 5], 2, "scene 5"))
+        with open(self.f.frame(new, 1)) as fh:
+            frame1 = fh.read()
+        self.assertEqual((self.f.missing(new), new["reused"], frame1), ([3, 4, 5], 2, "scene 5"))
         other = add(3, 6, samples=8); self.f._reuse(other); self.assertEqual(len(self.f.missing(other)), 4)
 
 

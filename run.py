@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Start Nimbus: python3 run.py, then open http://127.0.0.1:8420"""
-import os, signal
+import os, signal, sys
+
+if sys.version_info < (3, 12):
+    sys.exit(f"Nimbus needs Python 3.12 or newer (found {sys.version.split()[0]}). Try: brew install python")
+
 from farm.jobs import Farm
 from farm.server import make_server
 from farm.colab import Colab

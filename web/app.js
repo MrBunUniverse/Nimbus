@@ -516,7 +516,7 @@ function filmstrip(parent, j, choose) {
   }
 }
 const STEPS = ['Get a GPU', 'Install Blender', 'Upload the file', 'Load the scene']
-// One segment per step of getting ready, as wide as it usually takes (H3 Studio's run panel)
+// One segment per step of getting ready, weighted by its usual duration
 function steps(j) {
   const box = $('#steps')
   box.hidden = !j
@@ -844,7 +844,7 @@ function update(data) {
   rows($('#running'), active ? [active] : [])
   notes([
     trouble && ['bad', trouble],
-    !a.connected && ['warn', 'Colab account disconnected.'],
+    !a.connected && ['warn', a.error ? 'Colab account disconnected: ' + a.error : 'Colab account disconnected.'],
     a.units != null &&
       a.units <= prefs.reserve_units + (active?.units_left_est || a.rate || 0) && [
         'warn',

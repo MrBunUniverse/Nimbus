@@ -365,7 +365,7 @@ class Farm:
         if time.time() - self.checked < CHECK and self.worker.mode != "simulated": return
         self.checked = time.time()
         try: self.account = self.worker.account(); self.units_at = self.checked
-        except Exception: self.account = {**self.account, "connected": False}
+        except Exception as e: self.account = {**self.account, "connected": False, "error": str(e)}
 
     def _mark(self, j, n):
         """Saved before the file appears, so a restart cannot take an in-between for a render."""
